@@ -1,0 +1,53 @@
+{
+  "manifest_version": 3,
+  "name": "AriaPlus 下载助手（嗅探与拦截下载）",
+  "version": "1.1.1",
+  "description": "嗅探网页音视频/文件下载链接、拦截浏览器下载并交给本机 AriaPlus（aria2 多线程内核）下载。",
+  "permissions": [
+    "downloads",
+    "webRequest",
+    "contextMenus",
+    "cookies",
+    "storage",
+    "tabs",
+    "notifications",
+    "clipboardRead"
+  ],
+  "host_permissions": [
+    "<all_urls>",
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "AriaPlus 下载助手",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ],
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAsE8P9tjUyku3eO+56XS4hVWJ0d0nASpJHV+Ld6e5LszN/BWix2z/zoWyE4GTU0NaMFXwkJIuCtNN8HbSmHMf/y2kcLYP6RWrKRDdkizyRvvvoYAfgXnXHd1C9RC3HrzudaNQN83XvB+EhcH/w8kw7bJwPqdM5ITmFiM5266J6VDLZo3AfLNFyvnn4PE+yw/cz82vTj6eIIN35pnUoTpZl1rIiqgE7Pn0oCqp40RDNoRq/X5UmIDq53OK6EQfepoYsVPBcfbpr+rwZXAnq3rM6ie8UBYsJyj9LsXl2utmwm6SL1A0jOJkn3G7VaA+SKk4MAftpQTrghTnVeReRzoZKQIDAQAB"
+}

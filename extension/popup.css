@@ -1,0 +1,147 @@
+* { box-sizing: border-box; }
+body {
+  width: 496px;
+  margin: 0;
+  font-family: "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+  font-size: 13px;
+  color: #1f2937;
+  background: #ffffff;
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  padding: 14px 16px;
+  border-bottom: 1px solid #e5e7eb;
+  background: #f8fafc;
+  gap: 8px;
+}
+.brand { display: flex; align-items: center; gap: 7px; font-weight: bold; font-size: 14px; }
+.logo {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border-radius: 6px;
+  background: #305fea; color: white; font-size: 16px; font-weight: bold;
+}
+.title { margin-right: auto; }
+.conn { font-size: 11px; padding: 3px 8px; border-radius: 10px; margin-left: auto; }
+.conn.ok { background: #dcfce7; color: #15803d; }
+.conn.err { background: #fee2e2; color: #b91c1c; }
+.conn.warn { background: #fef3c7; color: #b45309; }
+.conn.connecting { background: #e5e7eb; color: #4b5563; }
+
+.icon-btn {
+  border: none; background: transparent; font-size: 13px; cursor: pointer;
+  padding: 3px 7px; border-radius: 7px; color: #374151;
+}
+.icon-btn:hover { background: #e5e7eb; }
+
+.settings {
+  padding: 14px 16px;
+  background: #f9fafb;
+  border-bottom: 1px solid #e5e7eb;
+}
+.tip-blue {
+  background: #eff6ff; color: #1d4ed8; border-radius: 6px;
+  padding: 7px 9px; font-size: 11.5px; line-height: 1.5; margin-bottom: 8px;
+}
+.row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.row > span:first-child { min-width: 68px; color: #374151; font-weight: 500; }
+.row input[type="text"], .row input[type="password"], .row input[type="number"] {
+  flex: 1; padding: 5px 8px; border: 1px solid #d1d5db; border-radius: 7px; font-size: 12px;
+}
+.switch-row { display: flex; align-items: center; gap: 7px; margin: 7px 0; cursor: pointer; }
+hr { border: none; border-top: 1px solid #e5e7eb; margin: 10px 0; }
+
+.tabs {
+  display: flex; border-bottom: 1px solid #e5e7eb; background: #fff;
+}
+.tab {
+  flex: 1; padding: 10px 0; border: none; background: transparent;
+  font-size: 13px; color: #6b7280; cursor: pointer; font-weight: 600;
+  border-bottom: 2px solid transparent;
+}
+.tab.active { color: #305fea; border-bottom-color: #305fea; }
+.count-pill {
+  background: #e5e7eb; color: #374151; border-radius: 10px;
+  padding: 1px 6px; font-size: 11px;
+}
+.tab.active .count-pill { background: #dbeafe; color: #1d4ed8; }
+
+.page { padding: 12px 14px 14px; }
+.hidden { display: none !important; }
+.toolbar { display: flex; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+button {
+  font-family: inherit; cursor: pointer;
+  background: white; border: 1px solid #dce3ef; border-radius: 7px;
+  padding: 7px 12px; font-size: 12px; color: #1f2937;
+}
+button:hover { background: #e5e7eb; }
+button.primary { background: #305fea; color: white; border-color: #305fea; font-weight: bold; }
+button.primary:hover { background: #1d4ed8; }
+button.ghost { background: white; }
+button.small { padding: 3px 8px; font-size: 11px; }
+.btn-row { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 6px; }
+
+.list {
+  max-height: 320px; overflow-y: auto;
+  border: 1px solid #e5e7eb; border-radius: 6px;
+  background: #fff;
+}
+.list:empty::before, .list.empty::before {
+  content: '暂无嗅探到的资源。播放网页视频或访问下载页后会自动出现在这里。';
+  display: block; padding: 26px 16px; text-align: center; color: #9ca3af; font-size: 12px; line-height: 1.6;
+}
+.list.tasks:empty::before { content: '暂无下载任务或 AriaPlus 未连接。'; }
+.item {
+  display: flex; align-items: center; gap: 7px;
+  padding: 7px 8px; border-bottom: 1px solid #f3f4f6;
+}
+.item:last-child { border-bottom: none; }
+.item:hover { background: #f9fafb; }
+.item input[type="checkbox"] { flex-shrink: 0; }
+.badge {
+  flex-shrink: 0; font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px; width: 38px; text-align: center;
+}
+.badge.m3u8 { background: #ffedd5; color: #c2410c; }
+.badge.video { background: #f3e8ff; color: #7e22ce; }
+.badge.audio { background: #ccfbf1; color: #0f766e; }
+.badge.file { background: #dbeafe; color: #1d4ed8; }
+.badge.link { background: #e5e7eb; color: #4b5563; }
+.info { flex: 1; min-width: 0; }
+.name { font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.url {
+  font-size: 11px; color: #6b7280; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; margin-top: 2px;
+}
+.size { color: #4b5563; font-size: 11px; margin-left: 4px; font-weight: normal; }
+
+.bottom-bar { display: flex; gap: 8px; margin-top: 9px; align-items: center; }
+.flex1 { flex: 1; }
+.msg { font-size: 12px; color: #b91c1c; min-height: 14px; margin-top: 5px; word-break: break-all; }
+.msg.ok { color: #15803d; }
+.summary-bar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; font-size: 12px; color: #4b5563; }
+
+.task-item { padding: 9px 10px; border-bottom: 1px solid #f3f4f6; }
+.task-head { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 5px; }
+.task-name { font-weight: 600; max-width: 340px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.task-status { color: #305fea; }
+.task-bar-bg { height: 8px; background: #e5e7eb; border-radius: 4px; overflow: hidden; }
+.task-bar { height: 100%; background: #3b82f6; }
+.task-meta { display: flex; justify-content: space-between; font-size: 11px; color: #6b7280; margin-top: 4px; }
+
+.help { font-size: 12px; line-height: 1.65; color: #374151; }
+.help h4 { margin: 10px 0 5px; color: #111827; font-size: 13px; }
+.help ol, .help ul { margin: 4px 0; padding-left: 20px; }
+.help code {
+  background: #f3f4f6; padding: 1px 5px; border-radius: 4px; font-size: 11px;
+  user-select: all; word-break: break-all;
+}
+.muted { color: #6b7280; font-size: 11px; font-weight: normal; }
+
+.brand { font: 700 18px 'Segoe UI', sans-serif; color: #162746; }
+.logo { height: 29px; width: 29px; border-radius: 8px; font-size: 20px; }
+.topbar { background: #f4f7fc; }
+input { accent-color: #305fea; }
+button:disabled { opacity: .55; cursor: default; }
+.list:empty::before { padding: 42px 16px; color: #657691; }
+.item { padding: 10px; }
+.task-bar-bg { height: 6px; }

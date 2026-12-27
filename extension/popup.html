@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>AriaPlus 下载助手</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">↓</span>
+      <span class="title">AriaPlus</span>
+    </div>
+    <div id="connStatus" class="conn connecting">连接中...</div>
+    <button id="btnGear" class="icon-btn" title="连接与功能设置">设置</button>
+  </header>
+
+  <section id="settingsPanel" class="settings hidden">
+    <div class="tip-blue">
+      一键配对：打开 AriaPlus →「设置」→ 点击「一键复制扩展连接配置」→ 回到这里点「粘贴配置 JSON」→ 保存。
+    </div>
+    <label class="row">
+      <span>接口地址</span>
+      <input type="text" id="bridgeUrl" placeholder="http://127.0.0.1:19527">
+    </label>
+    <label class="row">
+      <span>安全令牌</span>
+      <input type="password" id="token" placeholder="粘贴 Token 或下方直接粘贴 JSON">
+    </label>
+    <div class="btn-row">
+      <button id="btnPasteJson">粘贴配置 JSON</button>
+      <button id="btnSaveSettings" class="primary">保存设置</button>
+    </div>
+    <div id="settingsMsg" class="msg"></div>
+    <hr>
+    <label class="switch-row">
+      <input type="checkbox" id="interceptEnabled">
+      <span>由 AriaPlus 接管浏览器下载</span>
+    </label>
+    <label class="switch-row">
+      <input type="checkbox" id="sniffEnabled">
+      <span>自动嗅探网页中的音视频 / 下载资源</span>
+    </label>
+    <label class="switch-row">
+      <input type="checkbox" id="sendCookies">
+      <span>允许转交当前下载网址的 Cookie（仅限需要登录的文件）</span>
+    </label>
+    <label class="row">
+      <span>最小拦截体积</span>
+      <input type="number" id="minSizeMB" min="0" max="1024" step="1" style="width:90px"> <span class="muted">MB（小于此体积的浏览器小下载不拦截，0=全部拦截）</span>
+    </label>
+  </section>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="sniff">嗅探资源 <span id="tabCount" class="count-pill">0</span></button>
+    <button class="tab" data-tab="tasks">AriaPlus 任务</button>
+    <button class="tab" data-tab="help">说明</button>
+  </nav>
+
+  <main>
+    <section id="page-sniff" class="page">
+      <div class="toolbar">
+        <button id="btnAll">全选</button>
+        <button id="btnNone">全不选</button>
+        <button id="btnClear">清空本页</button>
+        <button id="btnCopySel">复制选中</button>
+      </div>
+      <div id="sniffList" class="list"></div>
+      <div class="bottom-bar">
+        <button id="btnRefreshSniff" class="ghost">刷新本页资源</button>
+        <button id="btnSendSel" class="primary flex1">发送选中到 AriaPlus</button>
+      </div>
+      <div id="sniffMsg" class="msg"></div>
+    </section>
+
+    <section id="page-tasks" class="page hidden">
+      <div class="summary-bar">
+        <span id="taskSummary">--</span>
+        <button id="btnRefreshTasks" class="ghost small">刷新</button>
+      </div>
+      <div id="taskList" class="list tasks"></div>
+    </section>
+
+    <section id="page-help" class="page help hidden">
+      <h4>在 Chromium 浏览器中加载</h4>
+      <ol>
+        <li>地址栏输入 <code>chrome://extensions/</code> 回车。</li>
+        <li>打开右上角的「开发人员模式」开关。</li>
+        <li>点「加载已解压的扩展程序」，选择文件夹：<code>extension</code></li>
+      </ol>
+      <h4>配对（只需做一次）</h4>
+      <ol>
+        <li>先打开 AriaPlus 桌面端，点左下角「设置」。</li>
+        <li>在「浏览器扩展」选项卡点「一键复制扩展连接配置」。</li>
+        <li>点浏览器右上角扩展图标，打开设置面板 →「粘贴配置 JSON」→「保存设置」。</li>
+      </ol>
+      <h4>功能说明</h4>
+      <ul>
+        <li><b>拦截下载</b>：浏览器触发下载时，若 AriaPlus 在线会立即转交给 AriaPlus（确认任务编号后才取消浏览器下载）；若 AriaPlus 未连接或令牌错误，会保留浏览器原下载不丢失。</li>
+        <li><b>嗅探资源</b>：自动捕获网页里播放过的视频(mp4等)、音频、M3U8 播放列表以及页面上的直链，可勾选批量发送到 AriaPlus。</li>
+        <li><b>右键菜单</b>：在网页链接或视频上右键 →「使用 AriaPlus 下载此链接」。</li>
+      </ul>
+      <p class="muted">提示：m3u8 链接本身只是播放列表文本，AriaPlus/aria2 会直接下载该文本文件而不合并视频流；下载视频请优先选择 mp4 直链。</p>
+    </section>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>

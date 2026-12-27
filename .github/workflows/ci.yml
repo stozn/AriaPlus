@@ -1,0 +1,149 @@
+name: Windows CI & Release
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  verify:
+    name: Code and extension tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    outputs:
+      version: ${{ steps.metadata.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - id: metadata
+        name: Check app, extension and tag versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(python -c 'import build; print(build.check_version())')
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Expected tag v$version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Lint and compile
+        run: |
+          python -m pip install ruff==0.16.9
+          ruff check src tests scripts build.py
+          python -m compileall -q src tests scripts build.py
+      - name: Test extension handoff
+        run: |
+          for file in extension/*.js; do node --check "$file"; done
+          node tests/test_extension.js
+
+  windows:
+    name: Windows x64 tests and packages
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+      PIP_DISABLE_PIP_VERSION_CHECK: '1'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.13'
+          architecture: x64
+          cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            requirements-dev.txt
+      - name: Install build dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Fetch verified aria2
+        run: python scripts/fetch_engine.py
+      - name: Test desktop, local bridge and restart
+        env:
+          PYTHONPATH: src
+          QT_QPA_PLATFORM: offscreen
+        run: python -m unittest discover -s tests -v
+      - name: Test segmented downloads, resume and URL replacement
+        run: python -u src/self_test.py
+      - name: Build, launch and verify Windows and extension ZIPs
+        run: python -u build.py
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: AriaPlus-${{ needs.verify.outputs.version }}-${{ github.run_id }}
+          path: |
+            dist/AriaPlus-*-win64.zip
+            dist/AriaPlus-*-extension.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+  publish:
+    name: Publish new versions
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    needs: [verify, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    concurrency:
+      group: release-${{ needs.verify.outputs.version }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: AriaPlus-${{ needs.verify.outputs.version }}-${{ github.run_id }}
+          path: dist
+      - name: Verify checksums
+        working-directory: dist
+        run: sha256sum --check --strict SHA256SUMS.txt
+      - name: Create release if version is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="v$VERSION"
+          if gh release view "$tag" --json tagName >/dev/null 2>&1; then
+            echo "Release $tag already exists. This run's artifacts are available in Actions." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if existing=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha 2>/dev/null) && [[ "$existing" != "$GITHUB_SHA" ]]; then
+            echo "::error::Refusing to publish a different commit for existing tag $tag"
+            exit 1
+          fi
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          ### 下载与使用
+
+          - **Windows x64**　解压 AriaPlus-$VERSION-win64.zip 后运行 AriaPlus.exe，保留同目录的运行库。
+          - **Chromium 扩展**　解压 AriaPlus-$VERSION-extension.zip，在浏览器扩展管理页加载解压后的文件夹。
+          - **文件校验**　SHA256SUMS.txt 包含两个 ZIP 的 SHA-256。
+
+          [使用说明](https://github.com/$GH_REPO/blob/$tag/README.md) · [第三方组件](https://github.com/$GH_REPO/blob/$tag/THIRD_PARTY.md) · [构建记录](https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID)
+          EOF
+          gh release create "$tag" --target "$GITHUB_SHA" --title "AriaPlus $tag" \
+            --notes-file "$RUNNER_TEMP/notes.md" --generate-notes \
+            "dist/AriaPlus-$VERSION-win64.zip" "dist/AriaPlus-$VERSION-extension.zip" dist/SHA256SUMS.txt
+          echo "[AriaPlus $tag](https://github.com/$GH_REPO/releases/tag/$tag)" >> "$GITHUB_STEP_SUMMARY"

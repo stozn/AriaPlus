@@ -1,0 +1,41 @@
+# Download history, runtime and generated files
+/local/
+/*.lnk
+/data/
+/engine/
+/_internal/
+/_runtime*/
+/dist/
+/build/
+/.build/
+*.exe
+*.zip
+*.crx
+*.spec
+*.session
+*.pending
+*.aria2
+*.log
+*.tmp
+*.lock
+
+# Local secrets and signing material
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.der
+*.keystore
+
+# Development environment
+.venv/
+__pycache__/
+.ruff_cache/
+.pytest_cache/
+*.py[cod]
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
