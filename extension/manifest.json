@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "AriaPlus 下载助手（嗅探与拦截下载）",
-  "version": "1.1.1",
-  "description": "嗅探网页音视频/文件下载链接、拦截浏览器下载并交给本机 AriaPlus（aria2 多线程内核）下载。",
+  "version": "1.2.0",
+  "description": "查找网页中的音视频和文件链接。接管浏览器下载前弹窗确认，可选择使用 AriaPlus、继续用浏览器或取消。",
   "permissions": [
     "downloads",
     "webRequest",

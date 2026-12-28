@@ -1,14 +1,17 @@
 """AriaPlus desktop client. Qt owns the view, the worker owns aria2 and disk state."""
 
+import hashlib
 import os
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile, QSize, Qt, QTimer, QUrl, Signal, Slot
+from PySide6.QtCore import QFileSystemWatcher, QLockFile, QSize, Qt, QTimer, QUrl, Signal, Slot
 from PySide6.QtGui import QAction, QDesktopServices
+from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -34,7 +37,7 @@ from bridge import start_bridge
 from dialogs import AddTaskDialog, DetailDialog, ReplaceUrlDialog, SettingsDialog
 from options import VERSION, clean_urls, normalize
 from service import Downloads, load_json, readable_size, save_json
-from widgets import BLUE, STATUS_TEXT, STYLE, TaskDelegate, TaskItem, TransferGraph, icon, source_text
+from widgets import STATUS_TEXT, STYLE, TaskDelegate, TaskItem, TransferGraph, empty_art, icon, source_text
 
 FILTERS = {
     "all": ("全部任务", set()),
@@ -59,13 +62,6 @@ def button(name, text, action, role=""):
     w.setIconSize(QSize(18, 18))
     w.setCursor(Qt.PointingHandCursor)
     w.clicked.connect(lambda: action())
-    return w
-
-
-def rule():
-    w = QFrame()
-    w.setObjectName("rule")
-    w.setFixedHeight(1)
     return w
 
 
@@ -155,24 +151,19 @@ class MainWindow(QMainWindow):
         layout.setSpacing(0)
         rail = QFrame()
         rail.setObjectName("rail")
-        rail.setFixedWidth(206)
+        rail.setFixedWidth(214)
         left = QVBoxLayout(rail)
-        left.setContentsMargins(16, 24, 16, 17)
+        left.setContentsMargins(15, 24, 15, 15)
         left.setSpacing(5)
         brand = QHBoxLayout()
         brand.setContentsMargins(8, 0, 0, 0)
         mark = QLabel()
-        mark.setPixmap(icon("brand").pixmap(34, 34))
+        mark.setPixmap(icon("brand").pixmap(36, 36))
         brand.addWidget(mark)
         brand.addSpacing(6)
         brand.addWidget(label("AriaPlus", "brand"))
         brand.addStretch()
         left.addLayout(brand)
-        left.addSpacing(19)
-        self.new_button = button("plus", " 新建任务", self.open_new_task, "new")
-        self.new_button.setFixedHeight(43)
-        self.new_button.setToolTip("新建任务   Ctrl+N")
-        left.addWidget(self.new_button)
         left.addSpacing(19)
         left.addWidget(label("   任务管理", "section"))
         left.addSpacing(3)
@@ -181,8 +172,10 @@ class MainWindow(QMainWindow):
             b = button(key, "  " + title, lambda k=key: self.switch(k), "nav")
             b.setCheckable(True)
             b.setAutoExclusive(True)
-            b.setFixedHeight(41)
-            counter = label("0")
+            b.setFixedHeight(42)
+            counter = label("0", "counter")
+            counter.setAlignment(Qt.AlignCenter)
+            counter.setFixedHeight(22)
             counter.setAttribute(Qt.WA_TransparentForMouseEvents)
             line = QHBoxLayout(b)
             line.setContentsMargins(0, 0, 15, 0)
@@ -191,17 +184,23 @@ class MainWindow(QMainWindow):
             left.addWidget(b)
             self.nav[key] = b, counter
         left.addStretch()
-        left.addWidget(label("   实时下载速度", "section"))
-        self.speed = label("  0 B/s", "big")
-        left.addWidget(self.speed)
+        meter = QFrame()
+        meter.setObjectName("meter")
+        stats = QVBoxLayout(meter)
+        stats.setContentsMargins(14, 12, 14, 12)
+        stats.setSpacing(4)
+        stats.addWidget(label("实时下载速度", "section"))
+        self.speed = label("0 B/s", "big")
+        stats.addWidget(self.speed)
         self.graph = TransferGraph()
-        left.addWidget(self.graph)
-        self.upload = label("   上传    0 B/s", "muted")
-        left.addWidget(self.upload)
-        left.addSpacing(13)
-        left.addWidget(rule())
+        stats.addWidget(self.graph)
+        self.upload = label("上传    0 B/s", "section")
+        stats.addWidget(self.upload)
+        left.addWidget(meter)
         left.addSpacing(5)
         self.settings_button = button("settings", "  设置", self.open_settings, "settings")
+        self.settings_button.setIcon(icon("settings", "#c3cfe5"))
+        self.settings_button.setToolTip("设置   Ctrl+,")
         left.addWidget(self.settings_button)
         layout.addWidget(rail)
         right = QVBoxLayout()
@@ -212,20 +211,41 @@ class MainWindow(QMainWindow):
         self.title = label("全部任务", "title")
         self.count = label("0", "count")
         head.addWidget(self.title)
-        head.addSpacing(4)
-        head.addWidget(self.count)
+        head.addSpacing(10)
+        head.addWidget(self.count, 0, Qt.AlignVCenter)
         head.addStretch()
         self.search = QLineEdit()
         self.search.setObjectName("search")
         self.search.setPlaceholderText("搜索文件名或来源")
         self.search.setClearButtonEnabled(True)
         self.search.addAction(icon("search", "#7888a3"), QLineEdit.LeadingPosition)
-        self.search.setFixedSize(235, 36)
+        self.search.setFixedSize(226, 40)
         self.search.textChanged.connect(self.apply_filter)
         head.addWidget(self.search)
+        head.addSpacing(12)
+        self.new_button = button("plus", " 新建任务", self.open_new_task, "new")
+        self.new_button.setFixedHeight(40)
+        self.new_button.setToolTip("新建任务   Ctrl+N")
+        head.addWidget(self.new_button)
         right.addLayout(head)
         right.addSpacing(21)
-        toolbar = QHBoxLayout()
+        self.message = label("")
+        self.message.setWordWrap(True)
+        self.message.hide()
+        right.addWidget(self.message)
+        self.hide_notice = QTimer(self)
+        self.hide_notice.setSingleShot(True)
+        self.hide_notice.timeout.connect(self.message.hide)
+        panel = QFrame()
+        panel.setObjectName("panel")
+        right.addWidget(panel, 1)
+        content = QVBoxLayout(panel)
+        content.setContentsMargins(1, 10, 1, 12)
+        content.setSpacing(0)
+        self.toolbar = QWidget()
+        content.addWidget(self.toolbar)
+        toolbar = QHBoxLayout(self.toolbar)
+        toolbar.setContentsMargins(12, 1, 12, 10)
         toolbar.setSpacing(8)
         self.tools = {}
         for key, title, action in (
@@ -235,22 +255,13 @@ class MainWindow(QMainWindow):
             ("folder", "打开目录", self.open_selected_dir),
             ("remove", "移除", self.remove_selected),
         ):
-            b = button(key, " " + title, action)
+            b = button(key, " " + title, action, "tool")
             b.setFixedHeight(35)
             self.tools[key] = b
             toolbar.addWidget(b)
         self.tools["remove"].setToolTip("仅移除记录，保留文件")
         self.tools["replace"].setToolTip("更换链接并继续下载   Ctrl+U")
         toolbar.addStretch()
-        right.addLayout(toolbar)
-        right.addSpacing(16)
-        self.message = label("")
-        self.message.setWordWrap(True)
-        self.message.hide()
-        right.addWidget(self.message)
-        self.hide_notice = QTimer(self)
-        self.hide_notice.setSingleShot(True)
-        self.hide_notice.timeout.connect(self.message.hide)
         self.tree = tree = QTreeWidget()
         tree.setHeaderLabels([" 文件名", "状态", "进度", "大小", "速度", "剩余时间"])
         tree.setRootIsDecorated(False)
@@ -268,19 +279,19 @@ class MainWindow(QMainWindow):
         header.setMinimumSectionSize(75)
         header.setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         header.setStretchLastSection(False)
-        for i, w in enumerate([280, 96, 175, 92, 109, 90]):
+        for i, w in enumerate([280, 106, 175, 96, 109, 90]):
             tree.setColumnWidth(i, w)
         header.setSectionResizeMode(0, QHeaderView.Stretch)
         tree.sortByColumn(-1, Qt.AscendingOrder)
         tree.setSortingEnabled(True)
-        right.addWidget(tree, 1)
+        content.addWidget(tree, 1)
         self.empty = QWidget(tree.viewport())
         self.empty.setAttribute(Qt.WA_TransparentForMouseEvents)
         empty_layout = QVBoxLayout(self.empty)
         empty_layout.setSpacing(9)
         empty_layout.addStretch()
         empty_mark = QLabel()
-        empty_mark.setPixmap(icon("empty", "#7b99ea").pixmap(55, 55))
+        empty_mark.setPixmap(empty_art())
         self.empty_title = label("暂无下载任务", "empty")
         self.empty_hint = label("拖入下载链接，或按 Ctrl+N 新建任务", "muted")
         for el in (empty_mark, self.empty_title, self.empty_hint):
@@ -288,12 +299,11 @@ class MainWindow(QMainWindow):
         empty_layout.addStretch()
         self.empty.setLayout(empty_layout)
         tree.viewport().installEventFilter(self)
-        right.addWidget(rule())
         right.addSpacing(13)
         footer = QHBoxLayout()
         self.detail = label("", "muted")
         self.detail.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.connection = label("正在连接内核", "muted")
+        self.connection = label("正在连接下载引擎", "muted")
         footer.addWidget(self.detail, 1)
         footer.addWidget(self.connection)
         right.addLayout(footer)
@@ -318,9 +328,9 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if hasattr(self, "tree"):
-            self.graph.setFixedHeight(30 if self.height() < 620 else 46)
+            self.graph.setFixedHeight(24 if self.height() < 620 else 50)
             self.tree.setColumnHidden(5, self.width() < 1060)
-            self.tree.setColumnWidth(2, 145 if self.width() < 1030 else 175)
+            self.tree.setColumnWidth(2, 135 if self.width() < 1030 else 175)
 
     def _tray(self):
         self.tray = QSystemTrayIcon(icon("brand"), self)
@@ -329,16 +339,24 @@ class MainWindow(QMainWindow):
         self.tray_menu.addAction("新建任务", self.open_new_task)
         self.tray_menu.addAction("退出", self.quit_app)
         self.tray.setContextMenu(self.tray_menu)
-        self.tray.activated.connect(
-            lambda reason: self.show_from_tray() if reason == QSystemTrayIcon.DoubleClick else None
-        )
+        self.tray.activated.connect(self.tray_activated)
         if self.online and QSystemTrayIcon.isSystemTrayAvailable():
             self.tray.show()
 
+    def tray_activated(self, reason):
+        if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self.show_from_tray()
+
     def show_from_tray(self):
-        self.showNormal()
-        self.raise_()
-        self.activateWindow()
+        if self._quitting:
+            return
+        if self.isMinimized():
+            self.setWindowState(self.windowState() & ~Qt.WindowMinimized)
+        self.show()
+        target = QApplication.activeModalWidget() or self
+        target.raise_()
+        target.activateWindow()
+        QApplication.alert(target, 1500)
 
     def notice(self, text, error=False):
         self.message.setStyleSheet(
@@ -363,7 +381,7 @@ class MainWindow(QMainWindow):
         try:
             rows, stat, version = future.result()
         except Exception as exc:
-            self.connection.setText("●  内核连接异常")
+            self.connection.setText("●  下载引擎连接异常")
             self.connection.setStyleSheet("color:#b6442a")
             self.notice(f"刷新失败，将自动重试 · {exc}", True)
             self.timer.start(4000)
@@ -393,8 +411,8 @@ class MainWindow(QMainWindow):
         finally:
             self.tree.setUpdatesEnabled(True)
         speed = int(stat["downloadSpeed"])
-        self.speed.setText("  " + readable_size(speed) + "/s")
-        self.upload.setText("   上传    " + readable_size(stat["uploadSpeed"]) + "/s")
+        self.speed.setText(readable_size(speed) + "/s")
+        self.upload.setText("上传    " + readable_size(stat["uploadSpeed"]) + "/s")
         self.graph.push(speed)
         self.connection.setText("●  aria2  " + version + "   已连接")
         self.connection.setStyleSheet("color:#008267")
@@ -435,9 +453,10 @@ class MainWindow(QMainWindow):
     def switch(self, key):
         self.mode = key
         self.title.setText(FILTERS[key][0])
-        for k, (b, _) in self.nav.items():
+        for k, (b, counter) in self.nav.items():
             b.setChecked(k == key)
-            b.setIcon(icon(k, BLUE if k == key else "#52627a"))
+            counter.setStyleSheet("color:white; background:#5883ff;" if k == key else "")
+            b.setIcon(icon(k, "#ffffff" if k == key else "#afc0dd"))
         self.apply_filter()
 
     def apply_filter(self):
@@ -462,6 +481,8 @@ class MainWindow(QMainWindow):
         for k, n in counts.items():
             self.nav[k][1].setText(str(n))
         self.count.setText(str(visible))
+        self.toolbar.setVisible(bool(visible))
+        self.tree.setHeaderHidden(not visible)
         self.empty.setVisible(not visible)
         if not visible:
             self.empty_title.setText(
@@ -677,7 +698,7 @@ class MainWindow(QMainWindow):
             self.settings = settings
             if self.bridge_srv:
                 self.bridge_srv.bridge_token = settings["bridge_token"]
-            self.notice("设置已保存，端口或内核路径重启生效" if restart else "设置已保存")
+            self.notice("设置已保存，端口或下载引擎将在重启后更新" if restart else "设置已保存")
             self.refresh()
 
         self.dispatch(self.service.configure, done, settings)
@@ -791,20 +812,106 @@ def data_path():
     return path
 
 
+def activation_name(directory):
+    canonical = os.path.normcase(str(Path(directory).resolve()))
+    return "AriaPlus-" + hashlib.sha256(canonical.encode()).hexdigest()[:32]
+
+
+class ActivationServer(QLocalServer):
+    """Wake the lock owner even on Windows installations that deny named pipes."""
+
+    def __init__(self, directory, window):
+        super().__init__(window)
+        self.window = window
+        self.marker = None
+        self.setSocketOptions(QLocalServer.UserAccessOption)
+        self.newConnection.connect(self._activate)
+        if self.listen(activation_name(directory)):
+            return
+
+        # The lock owner is the only writer of the configuration. A timestamp
+        # change on a per-process marker carries no command or user data.
+        self.watcher = QFileSystemWatcher(self)
+        marker = directory / f"desktop.{os.getpid()}.wake"
+        try:
+            marker.touch()
+            if self.watcher.addPath(str(marker)):
+                self.marker = marker
+                self.watcher.fileChanged.connect(window.show_from_tray)
+                return
+        except OSError:
+            pass
+        window.notice("无法启用重复启动唤醒。请点击托盘图标恢复窗口。", True)
+
+    def _activate(self):
+        while self.hasPendingConnections():
+            client = self.nextPendingConnection()
+            client.disconnectFromServer()
+            client.deleteLater()
+        self.window.show_from_tray()
+
+    def close(self):
+        if self.marker:
+            self.watcher.removePath(str(self.marker))
+            try:
+                self.marker.unlink(missing_ok=True)
+            except OSError:
+                pass
+            self.marker = None
+        super().close()
+
+
+def activate_existing(directory, lock):
+    owner = lock.getLockInfo()
+    pid = owner[0] if owner else 0
+    if sys.platform == "win32" and pid > 0:
+        import ctypes
+
+        ctypes.windll.user32.AllowSetForegroundWindow(pid)
+    # The owner may still be constructing its window.
+    deadline = time.monotonic() + 1.5
+    name = activation_name(directory)
+    while time.monotonic() < deadline:
+        socket = QLocalSocket()
+        socket.connectToServer(name)
+        if socket.waitForConnected(150):
+            socket.disconnectFromServer()
+            return True
+        socket.abort()
+        if pid > 0:
+            try:
+                marker = directory / f"desktop.{pid}.wake"
+                if not marker.is_symlink():
+                    os.utime(marker)
+                    return True
+            except OSError:
+                pass
+        time.sleep(0.06)
+    return False
+
+
 def run_desktop(app, directory, *, check_only=False):
     """Keep the data lock alive for the entire Qt event loop, including smoke tests."""
     lock = QLockFile(str(directory / "desktop.lock"))
     lock.setStaleLockTime(0)
     if not lock.tryLock(0):
-        if not check_only:
-            QMessageBox.information(None, "AriaPlus", "当前数据目录已在使用。请从系统托盘打开 AriaPlus。")
-        return 1
+        if check_only:
+            return 1
+        if lock.error() != QLockFile.LockFailedError:
+            raise OSError(f"无法锁定数据目录，请检查写入权限 · {directory}")
+        if activate_existing(directory, lock):
+            return 0
+        if not lock.tryLock(0):
+            QMessageBox.warning(None, "AriaPlus", "未能唤醒现有窗口。若旧版仍在运行，请先从托盘退出旧版。")
+            return 1
+    server = None
     try:
         settings = normalize(load_json(directory / "config.json"))
         if check_only:
             settings.update(default_dir=str(directory), bridge_port=0)
         save_json(directory / "config.json", settings)
         window = MainWindow(directory, settings)
+        server = ActivationServer(directory, window)
         window.show()
         if not check_only:
             return app.exec()
@@ -834,6 +941,8 @@ def run_desktop(app, directory, *, check_only=False):
         app.exec()
         return 0 if ok and window._shutdown_done and window.service.engine.proc is None else 1
     finally:
+        if server:
+            server.close()
         lock.unlock()
 
 

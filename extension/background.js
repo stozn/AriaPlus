@@ -250,58 +250,141 @@ function flashBadge(text, color) {
   } catch (e) {}
 }
 
-chrome.downloads.onCreated.addListener((item) => {
-  handleCreatedDownload(item).catch(e => console.error('intercept err', e));
+// Confirmation lives in an extension window, not in a long-running service worker promise.
+// Only the session store keeps pending links. A restart of the worker doesn't accept a task.
+const pendingKey = id => 'confirm:' + id;
+const confirming = new Set();
+
+async function promptForDownload(items, downloadId = null) {
+  if (!items.length || !cache) throw new Error('无法创建下载确认窗口');
+  const win = await chrome.windows.create({
+    url: chrome.runtime.getURL('confirm.html'), type: 'popup', focused: true,
+    width: 518, height: items.length > 1 ? 548 : 456
+  });
+  try {
+    await cache.set({[pendingKey(win.id)]: {items, downloadId}});
+  } catch (e) {
+    await chrome.windows.remove(win.id).catch(() => {});
+    throw e;
+  }
+  return {ok:true, pending:true};
+}
+
+chrome.windows.onRemoved.addListener(id => {
+  // Closing the prompt must never submit the task. Leave the original paused in Chrome.
+  cache?.remove(pendingKey(id)).catch(() => {});
+});
+
+chrome.downloads.onCreated.addListener(item => {
+  handleCreatedDownload(item).catch(() => notifyUser('确认窗口未打开', '请检查浏览器下载列表。', true));
 });
 
 async function handleCreatedDownload(item) {
   await readyPromise;
-  if (!settings.interceptEnabled || !settings.token || item.state !== 'in_progress') return;
+  if (!settings.interceptEnabled || !settings.token || item.state !== 'in_progress' || item.paused) return;
   const url = item.finalUrl || item.url || '';
-  // Never cancel blob/data/extension downloads: aria2 cannot fetch blob URLs directly
   if (!/^https?:/i.test(url)) return;
-
-  const fileName = (item.filename || '').split(/[\\/]/).pop() || '';
-  // Skip image/font/css junk or tiny files when size is already known
-  if (/\.(css|js|png|jpg|jpeg|gif|svg|webp|woff2?|ttf|ico)$/i.test(fileName)) return;
+  const filename = (item.filename || '').split(/[\\/]/).pop() || '';
+  if (/\.(css|js|png|jpg|jpeg|gif|svg|webp|woff2?|ttf|ico)$/i.test(filename || guessNameFromUrl(url))) return;
   const minBytes = Math.max(0, Number(settings.minSizeMB) || 0) * 1024 * 1024;
   const size = Math.max(item.fileSize || 0, item.totalBytes || 0);
   if (size > 0 && size < minBytes) return;
-
-  const referer = item.referrer || '';
-  const payload = await buildAuthPayload(url, referer, {
-    filename: fileName || undefined
-  });
-
   try {
+    await chrome.downloads.pause(item.id);
+  } catch {
+    // Already finished or cannot pause: never create a duplicate aria2 task.
+    return;
+  }
+  try {
+    const [current] = await chrome.downloads.search({id:item.id});
+    if (current?.state !== 'in_progress' || !current.paused) return;
+    await promptForDownload([{url, filename, size, referer:item.referrer || ''}], item.id);
+  } catch (e) {
+    await chrome.downloads.resume(item.id).catch(() => {});
+    throw e;
+  }
+}
+
+async function decide(msg, sender) {
+  const id = sender.tab?.windowId;
+  if (sender.url !== chrome.runtime.getURL('confirm.html') || !Number.isInteger(id)) {
+    return {ok:false, error:'请从确认窗口操作'};
+  }
+  const key = pendingKey(id);
+  if (confirming.has(key)) return {ok:false, error:'正在处理，请稍候'};
+  confirming.add(key);
+  try {
+    const pending = (await cache.get(key))[key];
+    if (!pending) return {ok:false, error:'此操作已处理或已过期', expired:true};
+    const {items, downloadId} = pending;
+    const browser = downloadId !== null;
+    if (browser) {
+      const [current] = await chrome.downloads.search({id:downloadId});
+      if (!current?.paused || current.state !== 'in_progress') {
+        await cache.remove(key);
+        return {ok:false, expired:true, error:'原任务已继续、完成或取消，请检查浏览器下载列表。'};
+      }
+    }
+    if (msg.choice === 'cancel' || (browser && msg.choice === 'browser')) {
+      if (browser) {
+        if (msg.choice === 'browser') await chrome.downloads.resume(downloadId);
+        else await chrome.downloads.cancel(downloadId);
+      }
+      await cache.remove(key);
+      return {ok:true};
+    }
+    if (msg.choice !== 'aria') return {ok:false, error:'请选择下载方式'};
     const status = await callBridge('/api/status');
     if (status.httpStatus !== 200 || status.data?.app !== 'AriaPlus' || !status.data.version) {
-      notifyUser('保留浏览器下载', '请确认已配对 AriaPlus 1.1 或更新版本。', false);
-      return;
+      return {ok:false, error:'请确认 AriaPlus 已配对，且桌面端为 1.1 或更新版本。'};
     }
-    const [current] = await chrome.downloads.search({id: item.id});
-    if (current?.state !== 'in_progress') return;
-    const r = await callBridge('/api/add', 'POST', payload);
-    if (r.httpStatus === 200 && r.data?.ok && r.data.gid) {
-      // Confirmed AriaPlus took it -> now cancel & clean browser download
-      const [latest] = await chrome.downloads.search({id: item.id});
-      if (latest?.state !== 'in_progress') return;
-      await chrome.downloads.cancel(item.id);
-      const [stopped] = await chrome.downloads.search({id: item.id});
-      if (stopped?.state === 'interrupted') {
-        try { await chrome.downloads.erase({ id: item.id }); } catch (e) {}
+    const failed = [];
+    let error = '';
+    for (const item of items) {
+      try {
+        const payload = await buildAuthPayload(item.url, item.referer, {
+          filename: (items.length === 1 ? msg.filename?.trim() : '') || item.filename || undefined
+        });
+        if (browser) {
+          const [current] = await chrome.downloads.search({id:downloadId});
+          if (current?.state !== 'in_progress' || !current.paused) {
+            await cache.remove(key);
+            return {ok:false, expired:true, error:'原任务状态已改变，请检查浏览器下载列表。'};
+          }
+        }
+        const reply = await callBridge('/api/add', 'POST', payload);
+        if (reply.httpStatus !== 200 || !reply.data?.ok || !reply.data.gid) {
+          throw new Error(reply.data?.error || '未收到任务编号，请先检查桌面端。');
+        }
+      } catch (e) {
+        failed.push(item);
+        error = e.message || '未收到确认，请检查桌面端。';
       }
-      flashBadge('✓', '#16a34a');
-      notifyUser('已交给 AriaPlus 下载', (payload.filename || '文件') + '\n已自动取消浏览器自带下载并转交 AriaPlus。', false);
-    } else if (r.httpStatus === 401) {
-      flashBadge('!', '#dc2626');
-      notifyUser('AriaPlus 令牌未匹配', '请打开 AriaPlus 扩展弹窗，粘贴连接配置后重试。浏览器自带下载已保留。', true);
-    } else {
-      notifyUser('AriaPlus 未接收任务', '浏览器自带下载已保留。错误：' + ((r.data && r.data.error) || r.httpStatus), false);
     }
-  } catch (e) {
-    // AriaPlus not running -> never cancel user's browser download
-    notifyUser('未连接到 AriaPlus', '已保留浏览器自带下载。请先启动 AriaPlus 并确认扩展令牌已填写。', false);
+    if (failed.length) {
+      if (failed.length !== items.length) await cache.set({[key]:{items:failed, downloadId}});
+      return {ok:false, error:failed.length === items.length ? error :
+        '已添加 ' + (items.length-failed.length) + ' 个，仅保留失败项。' + error, retry:true};
+    }
+    await cache.remove(key);
+    if (browser) {
+      try {
+        const [latest] = await chrome.downloads.search({id:downloadId});
+        if (latest?.state === 'in_progress' && latest.paused) {
+          await chrome.downloads.cancel(downloadId);
+          const [stopped] = await chrome.downloads.search({id:downloadId});
+          if (stopped?.state === 'interrupted') await chrome.downloads.erase({id:downloadId});
+        }
+      } catch {
+        notifyUser('AriaPlus 已创建任务', '请检查浏览器是否仍保留原任务。', true);
+      }
+    }
+    flashBadge('✓', '#16a34a');
+    return {ok:true};
+  } catch {
+    return {ok:false, error:'无法完成操作，请检查 AriaPlus 连接和浏览器下载列表。'};
+  } finally {
+    confirming.delete(key);
   }
 }
 
@@ -328,21 +411,10 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     }
     return;
   }
-  const payload = await buildAuthPayload(linkUrl, (tab && tab.url) || '', {
-    filename: guessNameFromUrl(linkUrl) || undefined
-  });
   try {
-    const r = await callBridge('/api/add', 'POST', payload);
-    if (r.httpStatus === 200 && r.data?.ok && r.data.gid) {
-      flashBadge('✓', '#16a34a');
-      notifyUser('已发送到 AriaPlus', guessNameFromUrl(linkUrl) || linkUrl.slice(0, 60), false);
-    } else if (r.httpStatus === 401) {
-      notifyUser('AriaPlus 令牌不匹配', '请在扩展弹窗中粘贴 AriaPlus 提供的连接配置 JSON。', true);
-    } else {
-      notifyUser('发送失败', JSON.stringify(r.data || r.httpStatus).slice(0, 120), true);
-    }
-  } catch (e) {
-    notifyUser('连接 AriaPlus 失败', '请先启动 AriaPlus 桌面端，再重试。', true);
+    await promptForDownload([{url:linkUrl, referer:tab?.url || '', filename:guessNameFromUrl(linkUrl)}]);
+  } catch {
+    notifyUser('未能打开确认窗口', '请重试。未创建下载任务。', true);
   }
 });
 
@@ -397,25 +469,16 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     }
 
     if (msg.type === 'sendItems') {
-      const items = msg.items || [];
-      let okCount = 0, failCount = 0, lastErr = '';
-      for (const it of items) {
-        try {
-          const payload = await buildAuthPayload(it.url, it.referer || msg.pageUrl || '', {
-            filename: it.customName || undefined
-          });
-          const r = await callBridge('/api/add', 'POST', payload);
-          if (r.httpStatus === 200 && r.data?.ok && r.data.gid) okCount++;
-          else {
-            failCount++;
-            lastErr = r.httpStatus === 401 ? '令牌不匹配 (401)' : ((r.data && r.data.error) || ('HTTP ' + r.httpStatus));
-          }
-        } catch (e) {
-          failCount++;
-          lastErr = '连接不上 AriaPlus（请确认 AriaPlus 已启动且地址端口正确）';
-        }
-      }
-      sendResponse({ ok: failCount === 0, okCount, failCount, lastErr });
+      const items = (msg.items || []).filter(it => /^https?:\/\//i.test(it.url)).map(it => ({
+        url:it.url, referer:it.referer || msg.pageUrl || '', filename:it.customName || '',
+        name:it.name || '', size:it.size || 0
+      }));
+      sendResponse(await promptForDownload(items));
+      return;
+    }
+
+    if (msg.type === 'confirmDownload') {
+      sendResponse(await decide(msg, sender));
       return;
     }
 

@@ -1,0 +1,27 @@
+* { box-sizing: border-box; }
+[hidden] { display:none !important; }
+body { margin:0; color:#162441; background:#fff; font:13px/1.55 "Microsoft YaHei UI", sans-serif;
+       display:flex; flex-direction:column; min-height:100vh; }
+header { display:flex; align-items:center; gap:9px; padding:20px 24px 0; font:700 18px "Segoe UI", sans-serif; }
+main { flex:1; padding:0 24px 12px; }
+h1 { font-size:21px; letter-spacing:-.5px; margin:16px 0 13px; }
+#files { border-radius:12px; background:#f2f6fd; max-height:190px; overflow:auto; }
+article { padding:12px 15px; display:grid; gap:4px; }
+article + article { border-top:1px solid #dde6f4; }
+strong,small { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+strong { font-size:14px; }
+small, p { color:#60718b; font-size:12px; }
+p { margin:12px 0 0; }
+label { display:block; font-weight:600; margin-top:15px; }
+input { display:block; margin-top:6px; width:100%; padding:8px 11px; border:1px solid #d5ddec; border-radius:8px; font:inherit; font-weight:400; color:#182745; }
+input:focus { outline:3px solid #e3edff; border-color:#789eff; }
+#error { color:#a02c1f; margin-top:8px; }
+footer { padding:14px 24px 18px; display:flex; align-items:center; gap:8px; border-top:1px solid #eef1f6; }
+footer span { flex:1; }
+button { cursor:pointer; color:#2e415e; font:600 13px "Microsoft YaHei UI", sans-serif;
+  padding:10px 14px; background:white; border:1px solid #dae1ed; border-radius:9px; }
+button:hover { background:#f0f5ff; }
+#cancel { border-color:transparent; color:#6a768c; padding-inline:8px; }
+#aria { background:#305fea; color:white; border-color:#305fea; }
+#aria:hover { background:#204cd4; }
+button:disabled { opacity:.55; cursor:default; }

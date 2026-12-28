@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>确认下载 · AriaPlus</title>
+  <link rel="stylesheet" href="confirm.css">
+</head>
+<body>
+  <header><img src="icons/icon48.png" width="28" height="28" alt="">AriaPlus</header>
+  <main>
+    <h1 id="title">确认下载</h1>
+    <section id="files" aria-label="下载文件"></section>
+    <label id="rename" hidden>保存为<input id="filename" type="text" maxlength="210" placeholder="自动识别文件名"></label>
+    <p id="hint" role="status">正在读取下载信息…</p>
+    <p id="error" role="alert" hidden></p>
+  </main>
+  <footer>
+    <button id="cancel" disabled>取消</button>
+    <span></span>
+    <button id="browser" hidden>浏览器下载</button>
+    <button id="aria" disabled>使用 AriaPlus 下载</button>
+  </footer>
+  <script src="confirm.js"></script>
+</body>
+</html>

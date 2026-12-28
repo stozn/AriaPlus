@@ -65,7 +65,7 @@ function renderSniff() {
       const r = await sendMsg({ type: 'sendItems', items: [target], pageUrl });
       btn.textContent = '下载';
       btn.disabled = false;
-      showSniffMsg(r.failCount === 0 ? '已创建下载任务' : ('发送失败：' + (r.lastErr || '')), r.failCount === 0);
+      showSniffMsg(r.pending ? '请在弹出的窗口确认下载' : '无法打开确认窗口', r.pending);
       refreshStatus();
     });
   });
@@ -103,7 +103,7 @@ async function refreshStatus() {
   } else if (r.pingOk) {
     el.textContent = '令牌未匹配';
     el.className = 'conn warn';
-    $('taskList').innerHTML = '<div class="item">AriaPlus 正在运行，但扩展里的令牌不对。请点击右上角 ⚙ 粘贴配置 JSON 并保存。</div>';
+    $('taskList').innerHTML = '<div class="item">AriaPlus 正在运行，但扩展里的令牌不对。请点击右上角 粘贴配置 JSON 并保存。</div>';
   } else {
     el.textContent = 'AriaPlus 未连接';
     el.className = 'conn err';
@@ -189,13 +189,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     $('btnSendSel').textContent = '发送中...';
     $('btnSendSel').disabled = true;
     const r = await sendMsg({ type: 'sendItems', items: sel, pageUrl });
-    $('btnSendSel').textContent = '发送选中到 AriaPlus';
+    $('btnSendSel').textContent = '下载选中项';
     $('btnSendSel').disabled = false;
-    if (r.failCount === 0) {
-      showSniffMsg(`成功发送 ${r.okCount} 个任务到 AriaPlus！`, true);
-    } else {
-      showSniffMsg(`成功 ${r.okCount} 个，失败 ${r.failCount} 个：${r.lastErr}`, false);
-    }
+    showSniffMsg(r.pending ? '请在弹出的窗口确认下载' : '无法打开确认窗口', r.pending);
     refreshStatus();
   });
 

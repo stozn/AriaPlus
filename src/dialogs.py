@@ -5,6 +5,7 @@ import os
 import secrets
 from html import escape
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -12,7 +13,6 @@ from PySide6.QtWidgets import (
     QDialogButtonBox,
     QFileDialog,
     QFormLayout,
-    QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -31,6 +31,91 @@ from service import readable_size as format_size
 from widgets import STATUS_TEXT, icon
 
 
+def editor_layout(dialog, title, symbol):
+    layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(24, 20, 24, 22)
+    layout.setSpacing(15)
+    head = QHBoxLayout()
+    mark = QLabel()
+    mark.setPixmap(icon(symbol, "#305fea").pixmap(23, 23))
+    head.addWidget(mark)
+    head.addSpacing(4)
+    heading = QLabel(title)
+    heading.setObjectName("dialogTitle")
+    head.addWidget(heading)
+    head.addStretch()
+    layout.addLayout(head)
+    return layout
+
+
+def make_form(parent=None):
+    form = QFormLayout(parent)
+    form.setVerticalSpacing(12)
+    form.setHorizontalSpacing(16)
+    form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+    form.setContentsMargins(0, 0, 0, 0)
+    return form
+
+
+def control_row(*widgets):
+    row = QHBoxLayout()
+    row.setSpacing(8)
+    for widget in widgets:
+        row.addWidget(widget)
+    return row
+
+
+def steps(field, *extras):
+    field.setButtonSymbols(QSpinBox.NoButtons)
+    minus = QPushButton("−")
+    plus = QPushButton("+")
+    for btn, title, change in ((minus, "减少", field.stepDown), (plus, "增加", field.stepUp)):
+        btn.setObjectName("step")
+        btn.setToolTip(title)
+        btn.setAccessibleName(title)
+        btn.setAutoDefault(False)
+        btn.setAutoRepeat(True)
+        btn.setFixedSize(36, 36)
+        btn.clicked.connect(change)
+
+    def update(value):
+        minus.setEnabled(value > field.minimum())
+        plus.setEnabled(value < field.maximum())
+
+    field.valueChanged.connect(update)
+    update(field.value())
+    return control_row(field, minus, plus, *extras)
+
+
+def more_options(dialog, layout, extra):
+    button = QToolButton()
+    button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+    button.setCursor(Qt.PointingHandCursor)
+    button.setText(" 请求头与代理")
+    button.setArrowType(Qt.RightArrow)
+    button.setCheckable(True)
+    layout.addWidget(button)
+    layout.addWidget(extra)
+    extra.hide()
+
+    def toggle(expanded):
+        button.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+        extra.setVisible(expanded)
+        dialog.adjustSize()
+
+    button.toggled.connect(toggle)
+
+
+def actions(dialog, caption):
+    buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+    buttons.button(QDialogButtonBox.Ok).setText(caption)
+    buttons.button(QDialogButtonBox.Cancel).setText("取消")
+    buttons.button(QDialogButtonBox.Ok).setObjectName("primary")
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    return buttons
+
+
 class AddTaskDialog(QDialog):
     def __init__(self, parent, settings):
         super().__init__(parent)
@@ -39,89 +124,65 @@ class AddTaskDialog(QDialog):
         self.setMinimumWidth(620)
         self.setWindowIcon(icon("brand"))
 
-        lay = QVBoxLayout(self)
-        form = QFormLayout()
-        form.setSpacing(10)
-
+        lay = editor_layout(self, "新建下载任务", "active")
+        form = make_form()
         self.url_edit = QPlainTextEdit()
-        self.url_edit.setPlaceholderText(
-            "请输入下载链接（HTTP / HTTPS / FTP / 磁力链均可），每行一个可批量添加..."
-        )
-        self.url_edit.setFixedHeight(110)
-        form.addRow("下载链接 *:", self.url_edit)
+        self.url_edit.setPlaceholderText("每行一个链接，支持 HTTP、HTTPS、FTP 和磁力链接")
+        self.url_edit.setFixedHeight(100)
+        self.url_edit.setTabChangesFocus(True)
+        form.addRow("下载链接", self.url_edit)
 
-        self.mirror_cb = QCheckBox("将上方所有链接合并为同一文件的镜像源（多源同时下载加速）")
+        self.mirror_cb = QCheckBox("将这些链接合并为同一文件的多个下载源")
         self.mirror_cb.setToolTip(
             "不勾选：每行链接各自创建独立下载任务（适合批量下载）\n勾选：所有链接指向同一个文件，作为镜像同时下载"
         )
         form.addRow("", self.mirror_cb)
 
-        dir_row = QHBoxLayout()
         self.dir_edit = QLineEdit(
             settings.get("default_dir") or os.path.join(os.path.expanduser("~"), "Downloads")
         )
-        browse_btn = QPushButton("浏览...")
+        browse_btn = QPushButton("浏览")
         browse_btn.clicked.connect(self.browse_dir)
-        dir_row.addWidget(self.dir_edit)
-        dir_row.addWidget(browse_btn)
-        dir_w = QWidget()
-        dir_w.setLayout(dir_row)
-        form.addRow("保存位置:", dir_w)
+        form.addRow("保存位置", control_row(self.dir_edit, browse_btn))
 
         self.name_edit = QLineEdit()
-        self.name_edit.setPlaceholderText("留空则自动从链接或服务器响应头识别文件名")
-        form.addRow("文件名:", self.name_edit)
+        self.name_edit.setPlaceholderText("留空自动识别文件名")
+        form.addRow("文件名", self.name_edit)
 
         self.split_spin = QSpinBox()
         self.split_spin.setRange(1, 64)
         self.split_spin.setValue(int(settings.get("split", 16)))
-        form.addRow("每任务分片数", self.split_spin)
+        form.addRow("每任务分片数", steps(self.split_spin))
 
         lay.addLayout(form)
-        advanced = QToolButton()
-        advanced.setText("更多选项   ·   请求头与代理")
-        advanced.setCheckable(True)
-        advanced.setStyleSheet("QToolButton {color:#305fea; border:0; padding:5px;}")
-        lay.addWidget(advanced)
         extra = QWidget()
-        form = QFormLayout(extra)
-        form.setSpacing(8)
-        form.setContentsMargins(0, 0, 0, 0)
+        form = make_form(extra)
         self.referer_edit = QLineEdit(settings.get("referer", ""))
         self.referer_edit.setPlaceholderText("可选，防盗链 Referer，如 https://example.com/")
-        form.addRow("Referer:", self.referer_edit)
+        form.addRow("Referer", self.referer_edit)
 
         self.ua_edit = QLineEdit(settings.get("user_agent", DEFAULT_UA))
-        form.addRow("User-Agent:", self.ua_edit)
+        self.ua_edit.setCursorPosition(0)
+        form.addRow("User-Agent", self.ua_edit)
 
         self.cookie_edit = QLineEdit()
         self.cookie_edit.setEchoMode(QLineEdit.Password)
         self.cookie_edit.setPlaceholderText("可选，Cookie（用于需要登录的链接）")
-        form.addRow("Cookie:", self.cookie_edit)
+        form.addRow("Cookie", self.cookie_edit)
 
         self.proxy_edit = QLineEdit()
         self.proxy_edit.setPlaceholderText("留空使用全局代理，如需覆盖可填 http://127.0.0.1:7890")
-        form.addRow("下载代理:", self.proxy_edit)
+        form.addRow("下载代理", self.proxy_edit)
 
-        lay.addWidget(extra)
-        extra.setVisible(False)
-        advanced.toggled.connect(extra.setVisible)
-        advanced.toggled.connect(lambda *_: self.adjustSize())
-
+        more_options(self, lay, extra)
         btn_row = QHBoxLayout()
-        clip_btn = QPushButton("从剪贴板粘贴链接")
+        clip_btn = QPushButton("粘贴链接")
+        clip_btn.setIcon(icon("replace"))
         clip_btn.clicked.connect(self.paste_clipboard)
         btn_row.addWidget(clip_btn)
         btn_row.addStretch()
+        btn_row.addWidget(actions(self, "开始下载"))
         lay.addLayout(btn_row)
-
-        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        bb.button(QDialogButtonBox.Ok).setText("开始下载")
-        bb.button(QDialogButtonBox.Cancel).setText("取消")
-        bb.button(QDialogButtonBox.Ok).setObjectName("primary")
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        lay.addWidget(bb)
 
         # Auto-fill from clipboard if it contains links
         cb = QApplication.clipboard().text() if QApplication.clipboard() else ""
@@ -158,113 +219,65 @@ class ReplaceUrlDialog(QDialog):
         self.info = info
         self.setWindowTitle("更换下载链接续传 - " + info.get("name", ""))
         self.setMinimumWidth(640)
-        self.resize(670, 510)
         self.setWindowIcon(icon("brand"))
-
-        lay = QVBoxLayout(self)
-
-        # Info card
-        card = QFrame()
-        card.setStyleSheet(
-            "QFrame { background: #f3f6fc; border: 1px solid #dbe6fa; border-radius: 8px; } "
-            "QLabel { border: none; background: transparent; }"
-        )
-        cl = QVBoxLayout(card)
+        lay = editor_layout(self, "换链续传", "replace")
+        lay.setSpacing(11)
         done = int(info.get("completedLength") or 0)
         total = int(info.get("totalLength") or 0)
-        pct = (done / total * 100.0) if total > 0 else 0.0
-        st_text = STATUS_TEXT.get(info.get("status"), info.get("status", ""))
-        cl.addWidget(QLabel(f"<b>文件：</b>{escape(info.get('name', '未知'))}"))
-        cl.addWidget(
-            QLabel(
-                f"<b>当前进度：</b>{format_size(done)} / {format_size(total)} "
-                f"（已下载 {pct:.2f}%）　<b>状态：</b>{st_text}"
-            )
+        status = STATUS_TEXT.get(info.get("status"), info.get("status", ""))
+        card = QLabel(
+            f"<b>{escape(info.get('name', '未知'))}</b>　{escape(status)}　"
+            f"{format_size(done)} / {format_size(total)}<br>{escape(info.get('dir', ''))}"
         )
-        cl.addWidget(QLabel(f"<b>保存目录：</b>{escape(info.get('dir', ''))}"))
-        for label in card.findChildren(QLabel):
-            label.setWordWrap(True)
+        card.setWordWrap(True)
+        card.setObjectName("hint")
         lay.addWidget(card)
-
-        lay.addWidget(QLabel("当前原链接："))
+        form = make_form()
         self.old_urls_edit = QPlainTextEdit("\n".join(info.get("old_urls", [])))
         self.old_urls_edit.setReadOnly(True)
-        self.old_urls_edit.setFixedHeight(72)
-        self.old_urls_edit.setStyleSheet("color: #6b7280;")
-        lay.addWidget(self.old_urls_edit)
-
-        lay.addWidget(QLabel("<b>新下载链接 *</b>（支持粘贴多个新链接，一行一个；多个镜像可同时加速）："))
+        self.old_urls_edit.setFocusPolicy(Qt.ClickFocus)
+        self.old_urls_edit.setFixedHeight(56)
+        form.addRow("原链接", self.old_urls_edit)
         self.new_urls_edit = QPlainTextEdit()
-        self.new_urls_edit.setPlaceholderText(
-            "在此粘贴新的有效下载链接...\n例如原直链 403 过期后，复制新直链粘贴到这里"
-        )
-        self.new_urls_edit.setFixedHeight(95)
-        lay.addWidget(self.new_urls_edit)
+        self.new_urls_edit.setPlaceholderText("粘贴指向同一文件的新链接，每行一个")
+        self.new_urls_edit.setFixedHeight(84)
+        self.new_urls_edit.setTabChangesFocus(True)
+        self.new_urls_edit.setFocus()
+        form.addRow("新链接", self.new_urls_edit)
+        lay.addLayout(form)
 
         mode_row = QHBoxLayout()
-        self.radio_replace = QRadioButton("完全替换为新链接（推荐）")
+        self.radio_replace = QRadioButton("替换原链接")
         self.radio_replace.setChecked(True)
-        self.radio_append = QRadioButton("保留旧链接，把新链接追加为镜像")
+        self.radio_append = QRadioButton("保留原链接，追加镜像")
         mode_row.addWidget(self.radio_replace)
         mode_row.addWidget(self.radio_append)
         mode_row.addStretch()
         lay.addLayout(mode_row)
 
-        # Advanced headers for expired-URL scenarios
-        adv_btn = QToolButton()
-        adv_btn.setText("展开高级选项   ·   请求头与代理")
-        adv_btn.setCheckable(True)
-        adv_btn.setStyleSheet(
-            "QToolButton { border: none; color: #2563eb; font-weight: bold; padding: 4px 0; }"
-        )
         adv_box = QWidget()
-        form = QFormLayout(adv_box)
-        form.setContentsMargins(0, 4, 0, 4)
+        form = make_form(adv_box)
         self.ref_edit = QLineEdit()
         self.ref_edit.setPlaceholderText("留空保持原设置不变；填入则覆盖原 Referer")
-        form.addRow("新 Referer:", self.ref_edit)
+        form.addRow("新 Referer", self.ref_edit)
         self.cookie_edit = QLineEdit()
         self.cookie_edit.setEchoMode(QLineEdit.Password)
         self.cookie_edit.setPlaceholderText("同站点换链可沿用当前内核中的 Cookie，重启后需要重新填写")
-        form.addRow("新 Cookie:", self.cookie_edit)
+        form.addRow("新 Cookie", self.cookie_edit)
         self.ua_edit = QLineEdit()
         self.ua_edit.setPlaceholderText("留空保持原 User-Agent 不变")
-        form.addRow("新 User-Agent:", self.ua_edit)
+        form.addRow("新 User-Agent", self.ua_edit)
         self.proxy_edit = QLineEdit()
         self.proxy_edit.setPlaceholderText("留空保持原代理/全局代理；如 http://127.0.0.1:7890")
-        form.addRow("新代理:", self.proxy_edit)
-        adv_box.setVisible(False)
-
-        def toggle_adv(checked):
-            adv_box.setVisible(checked)
-            adv_btn.setText(
-                ("▾" if checked else "▸") + " 高级选项：同步更新 Referer / Cookie / UA（直链过期时常需要）"
-            )
-            self.adjustSize()
-
-        adv_btn.toggled.connect(toggle_adv)
-        lay.addWidget(adv_btn)
-        lay.addWidget(adv_box)
-
-        self.resume_cb = QCheckBox("接着上次进度下载（取消勾选将另存新文件，保留原断点）")
+        form.addRow("新代理", self.proxy_edit)
+        more_options(self, lay, adv_box)
+        self.resume_cb = QCheckBox("从上次进度继续下载")
         self.resume_cb.setChecked(True)
         lay.addWidget(self.resume_cb)
-
-        tip = QLabel(
-            "说明：换链会复用本地 .aria2 断点记录接着下载。请确保新旧链接指向的是同一个文件内容；"
-            "若服务器不支持断点续传(Range)，部分分片可能需要少量重新校验。"
-        )
-        tip.setWordWrap(True)
-        tip.setStyleSheet("color: #6b7280; font-size: 12px;")
+        tip = QLabel("请确保新旧链接的文件内容一致。取消勾选将另存为新文件，保留原断点。")
+        tip.setObjectName("muted")
         lay.addWidget(tip)
-
-        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        bb.button(QDialogButtonBox.Ok).setText("换链接并继续下载")
-        bb.button(QDialogButtonBox.Cancel).setText("取消")
-        bb.button(QDialogButtonBox.Ok).setObjectName("primary")
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        lay.addWidget(bb)
+        lay.addWidget(actions(self, "确认并下载"))
 
     def get_params(self):
         urls = []
@@ -283,6 +296,21 @@ class ReplaceUrlDialog(QDialog):
         }
 
 
+def make_form_tab(tabs, title):
+    page = QWidget()
+    tabs.addTab(page, title)
+    form = make_form(page)
+    form.setContentsMargins(2, 22, 2, 6)
+    return form
+
+
+def hint(text):
+    label = QLabel(text)
+    label.setWordWrap(True)
+    label.setObjectName("hint")
+    return label
+
+
 class SettingsDialog(QDialog):
     def __init__(self, parent, settings):
         super().__init__(parent)
@@ -290,117 +318,97 @@ class SettingsDialog(QDialog):
         self.setWindowTitle("AriaPlus 设置")
         self.setMinimumWidth(610)
 
-        lay = QVBoxLayout(self)
+        lay = editor_layout(self, "设置", "settings")
         tabs = QTabWidget()
         lay.addWidget(tabs)
-        general, network, browser = QWidget(), QWidget(), QWidget()
-        tabs.addTab(general, "常规")
-        tabs.addTab(network, "连接与速度")
-        tabs.addTab(browser, "浏览器扩展")
-        main_form = QFormLayout(general)
-        form = QFormLayout(network)
-        for group in (main_form, form):
-            group.setSpacing(14)
-            group.setContentsMargins(14, 22, 14, 14)
-        dir_row = QHBoxLayout()
+        main_form, form, gl, advanced = (
+            make_form_tab(tabs, title) for title in ("常规", "连接与速度", "浏览器扩展", "高级")
+        )
         self.dir_edit = QLineEdit(settings.get("default_dir", ""))
-        b = QPushButton("浏览...")
+        b = QPushButton("浏览")
         b.clicked.connect(lambda: self._pick_dir())
-        dir_row.addWidget(self.dir_edit)
-        dir_row.addWidget(b)
-        w = QWidget()
-        w.setLayout(dir_row)
-        main_form.addRow("默认下载目录", w)
+        main_form.addRow("默认下载目录", control_row(self.dir_edit, b))
 
         self.split_spin = QSpinBox()
         self.split_spin.setRange(1, 64)
         self.split_spin.setValue(int(settings.get("split", 16)))
-        form.addRow("每任务分片数", self.split_spin)
+        form.addRow("每任务分片数", steps(self.split_spin))
 
         self.conn_spin = QSpinBox()
         self.conn_spin.setRange(1, 16)
         self.conn_spin.setValue(int(settings.get("max_conn_per_server", 16)))
-        form.addRow("每台服务器连接上限", self.conn_spin)
+        form.addRow("每台服务器连接上限", steps(self.conn_spin))
 
         self.active_spin = QSpinBox()
         self.active_spin.setRange(1, 50)
         self.active_spin.setValue(int(settings.get("max_active", 5)))
-        form.addRow("同时下载任务数:", self.active_spin)
+        main_form.addRow("同时下载任务数", steps(self.active_spin))
 
         self.min_split_spin = QSpinBox()
         self.min_split_spin.setRange(1, 1024)
         self.min_split_spin.setValue(int(settings.get("min_split_mb", 4)))
         self.min_split_spin.setSuffix(" MB")
         self.min_split_spin.setToolTip("aria2 最小分片大小（最小 1MB），小文件会按此值自动减少分段数")
-        form.addRow("最小分片大小:", self.min_split_spin)
+        form.addRow("最小分片大小", steps(self.min_split_spin))
 
         self.limit_spin = QSpinBox()
         self.limit_spin.setRange(0, 10**8)
         self.limit_spin.setValue(int(settings.get("global_speed_limit_kb", 0)))
         self.limit_spin.setSuffix(" KB/s（0 为不限速）")
-        form.addRow("全局限速:", self.limit_spin)
+        main_form.addRow("全局限速", steps(self.limit_spin))
 
-        proxy_row = QHBoxLayout()
         self.proxy_edit = QLineEdit(settings.get("proxy", ""))
-        self.proxy_edit.setPlaceholderText("可选，如 http://127.0.0.1:7890，留空直连；任务可单独指定代理")
+        self.proxy_edit.setPlaceholderText("留空直连，如 http://127.0.0.1:7890")
         pbtn = QPushButton("填入 7890")
         pbtn.clicked.connect(lambda: self.proxy_edit.setText("http://127.0.0.1:7890"))
-        proxy_row.addWidget(self.proxy_edit)
-        proxy_row.addWidget(pbtn)
-        pw = QWidget()
-        pw.setLayout(proxy_row)
-        form.addRow("全局下载代理:", pw)
-
-        self.ua_edit = QLineEdit(settings.get("user_agent", DEFAULT_UA))
-        form.addRow("默认 User-Agent:", self.ua_edit)
-
-        self.close_tray_cb = QCheckBox("点击关闭按钮时最小化到系统托盘继续下载")
+        form.addRow("全局代理", control_row(self.proxy_edit, pbtn))
+        form.addRow(hint("每个任务可同时下载多个分片。单台服务器最多允许 16 个连接，小文件会自动减少分片。"))
+        self.close_tray_cb = QCheckBox("关闭窗口后缩至系统托盘并继续下载")
         self.close_tray_cb.setChecked(bool(settings.get("close_to_tray", True)))
-        main_form.addRow("", self.close_tray_cb)
+        main_form.addRow("关闭行为", self.close_tray_cb)
+        main_form.addRow(hint("再次启动 AriaPlus 可恢复窗口。要完全退出，请右键点击托盘图标并选择「退出」。"))
 
+        advanced.addRow(
+            hint(
+                "AriaPlus 内置 aria2 下载引擎，负责分片下载和断点续传。只有需要使用其他版本时才需选择可信的 aria2c.exe，重启后生效。"
+            )
+        )
         self.aria2_path_edit = QLineEdit(settings.get("aria2_path", ""))
-        self.aria2_path_edit.setPlaceholderText("留空使用内置 aria2，重启后生效")
-        main_form.addRow("自定义内核", self.aria2_path_edit)
-        main_form.addRow(QLabel("同一服务器最多使用 16 个连接，可在连接与速度中设置。"))
-        gl = QFormLayout(browser)
-        gl.setSpacing(14)
-        gl.setContentsMargins(14, 22, 14, 14)
-        gl.addRow(QLabel("复制当前配置后，在浏览器扩展的设置中粘贴并保存。"))
-        b_row = QHBoxLayout()
+        self.aria2_path_edit.setPlaceholderText("默认使用内置 aria2")
+        choose = QPushButton("选择文件")
+        choose.clicked.connect(self._pick_engine)
+        reset = QPushButton("使用内置")
+        reset.clicked.connect(self.aria2_path_edit.clear)
+        advanced.addRow("下载引擎", control_row(self.aria2_path_edit, choose, reset))
+        self.ua_edit = QLineEdit(settings.get("user_agent", DEFAULT_UA))
+        self.ua_edit.setCursorPosition(0)
+        advanced.addRow("默认 User-Agent", self.ua_edit)
+        gl.addRow(hint("复制连接配置，在浏览器扩展中粘贴并保存。扩展会在提交任务前弹窗确认。"))
         self.bridge_port_spin = QSpinBox()
         self.bridge_port_spin.setRange(1024, 65535)
         self.bridge_port_spin.setValue(int(settings.get("bridge_port", 19527)))
-        b_row.addWidget(self.bridge_port_spin)
-        b_row.addWidget(QLabel("(修改端口重启后生效)"))
-        bw = QWidget()
-        bw.setLayout(b_row)
-        gl.addRow("扩展通信端口:", bw)
+        current_port = QLabel("当前端口   " + str(parent.effective_bridge_port or "未连接"))
+        gl.addRow("通信端口", steps(self.bridge_port_spin, current_port))
 
-        t_row = QHBoxLayout()
         self.bridge_token_edit = QLineEdit(settings.get("bridge_token", ""))
         gen_b = QPushButton("随机生成")
         gen_b.clicked.connect(lambda: self.bridge_token_edit.setText(secrets.token_hex(12)))
-        t_row.addWidget(self.bridge_token_edit)
-        t_row.addWidget(gen_b)
-        tw = QWidget()
-        tw.setLayout(t_row)
-        gl.addRow("安全令牌 Token:", tw)
-
-        cp_btn = QPushButton("一键复制扩展连接配置（JSON，直接粘贴到扩展弹窗）")
-        cp_btn.clicked.connect(self.copy_bridge_config)
-        gl.addRow("", cp_btn)
-        self._cp_btn = cp_btn
+        gl.addRow("安全令牌", control_row(self.bridge_token_edit, gen_b))
         self.bridge_token_edit.setEchoMode(QLineEdit.Password)
-        gl.addRow(QLabel("修改端口后需要重启，重新生成令牌后需要保存设置。"))
-        gl.addRow(QLabel("本次运行端口   " + str(parent.effective_bridge_port or "未连接")))
+        self._cp_btn = QPushButton("复制扩展连接配置")
+        self._cp_btn.clicked.connect(self.copy_bridge_config)
+        gl.addRow("", self._cp_btn)
+        note = QLabel("修改端口后请重启。重新生成令牌后请保存设置，并重新配对扩展。")
+        note.setObjectName("muted")
+        gl.addRow(note)
+        lay.addWidget(actions(self, "保存"))
 
-        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        bb.button(QDialogButtonBox.Ok).setText("保存")
-        bb.button(QDialogButtonBox.Cancel).setText("取消")
-        bb.button(QDialogButtonBox.Ok).setObjectName("primary")
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        lay.addWidget(bb)
+    def _pick_engine(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择 aria2 下载引擎", self.aria2_path_edit.text(), "aria2 (aria2c.exe);;程序 (*.exe)"
+        )
+        if path:
+            self.aria2_path_edit.setText(os.path.normpath(path))
 
     def _pick_dir(self):
         d = QFileDialog.getExistingDirectory(self, "选择默认下载目录", self.dir_edit.text())
@@ -418,7 +426,7 @@ class SettingsDialog(QDialog):
             indent=2,
         )
         QApplication.clipboard().setText(obj)
-        self._cp_btn.setText("已复制到剪贴板！打开扩展弹窗粘贴即可")
+        self._cp_btn.setText("已复制，请粘贴到扩展中")
 
     def result_settings(self):
         s = dict(self.settings)
@@ -448,7 +456,7 @@ class DetailDialog(QDialog):
         self.setWindowTitle("任务详情与链接状态")
         self.setMinimumWidth(720)
         self.setMinimumHeight(460)
-        lay = QVBoxLayout(self)
+        lay = editor_layout(self, "任务详情", "file")
         files = st.get("files") or []
         name = os.path.basename(files[0]["path"]) if files and files[0].get("path") else st.get("gid", "")
         lay.addWidget(QLabel(f"<b>文件：</b>{escape(name)}"))

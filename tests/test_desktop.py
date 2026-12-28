@@ -6,12 +6,14 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from PySide6.QtCore import QLockFile, QTimer
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton, QTabWidget
 
-from app import MainWindow, run_desktop
+from app import ActivationServer, MainWindow, run_desktop
+from dialogs import SettingsDialog
 from options import VERSION, clean_urls, connection_options, defaults, safe_name, task_options
 from self_test import QS, Handler
 from service import Downloads, load_json
@@ -69,6 +71,63 @@ class OptionsTests(unittest.TestCase):
 
 
 class DesktopTests(unittest.TestCase):
+    def test_engine_setting_and_step_controls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cfg = dict(defaults(), aria2_path="C:/tools/aria2c.exe", max_active=1)
+            win = MainWindow(directory, cfg, online=False)
+            try:
+                dlg = SettingsDialog(win, cfg)
+                tabs = dlg.findChild(QTabWidget)
+                tabs.setCurrentIndex(0)
+                self.assertFalse(dlg.aria2_path_edit.isVisibleTo(dlg))
+                buttons = tabs.currentWidget().findChildren(QPushButton, "step")
+                self.assertFalse(buttons[0].isEnabled())
+                buttons[1].click()
+                self.assertEqual(dlg.result_settings()["max_active"], 2)
+                tabs.setCurrentIndex(tabs.count() - 1)
+                self.assertTrue(dlg.aria2_path_edit.isVisibleTo(dlg))
+                self.assertEqual(dlg.result_settings()["aria2_path"], cfg["aria2_path"])
+                reset = next(b for b in dlg.findChildren(QPushButton) if b.text() == "使用内置")
+                reset.click()
+                self.assertEqual(dlg.result_settings()["aria2_path"], "")
+                self.assertTrue(cfg["aria2_path"])
+            finally:
+                win.worker.shutdown()
+
+    def test_activation_when_named_pipes_are_denied(self):
+        # An empty server name forces QLocalServer.listen to fail without
+        # patching the native Qt method.
+        with patch("app.activation_name", return_value=""):
+            self.check_activation()
+
+    def test_second_launch_restores_hidden_and_minimized_window(self):
+        self.check_activation()
+
+    def check_activation(self):
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            lock = QLockFile(str(directory / "desktop.lock"))
+            self.assertTrue(lock.tryLock(0))
+            win = MainWindow(directory, defaults(), online=False)
+            server = ActivationServer(directory, win)
+            try:
+                for hide in (win.hide, win.showMinimized):
+                    win.show()
+                    hide()
+                    app.processEvents()
+                    with patch("app.QMessageBox.warning") as warning:
+                        self.assertEqual(run_desktop(app, directory), 0)
+                        warning.assert_not_called()
+                    wait_for(lambda: win.isVisible() and not win.isMinimized(), 3)
+                    self.assertTrue(lock.isLocked())
+                    self.assertFalse((directory / "config.json").exists())
+            finally:
+                server.close()
+                self.assertFalse(list(directory.glob("desktop.*.wake")))
+                win.hide()
+                win.worker.shutdown()
+                lock.unlock()
+
     def test_real_startup_and_single_instance(self):
         with tempfile.TemporaryDirectory() as folder:
             directory = Path(folder)

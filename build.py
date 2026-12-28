@@ -13,6 +13,7 @@ from pathlib import Path
 from src.options import VERSION
 
 ROOT = Path(__file__).resolve().parent
+RUNTIME_DIR = "_runtime-" + VERSION.rsplit(".", 1)[0]
 
 
 def check_version():
@@ -48,10 +49,23 @@ def package_files(package):
                 "AriaPlus/AriaPlus.exe",
                 "AriaPlus/LICENSE",
                 "AriaPlus/extension/manifest.json",
-                "AriaPlus/_runtime-1.1/engine/aria2c.exe",
+                "AriaPlus/extension/confirm.html",
+                f"AriaPlus/{RUNTIME_DIR}/engine/aria2c.exe",
             },
         ),
-        (extension, {"manifest.json", "popup.html", "background.js", "content.js", "LICENSE"}),
+        (
+            extension,
+            {
+                "manifest.json",
+                "popup.html",
+                "confirm.html",
+                "confirm.js",
+                "confirm.css",
+                "background.js",
+                "content.js",
+                "LICENSE",
+            },
+        ),
     ):
         with zipfile.ZipFile(path) as z:
             if z.testzip() or not required.issubset(z.namelist()):
@@ -104,7 +118,7 @@ def build():
             "--icon",
             str(logo),
             "--contents-directory",
-            "_runtime-1.1",
+            RUNTIME_DIR,
             "--add-binary",
             str(ROOT / "engine/aria2c.exe") + os.pathsep + "engine",
             "--distpath",
@@ -128,6 +142,9 @@ def build():
         "popup.js",
         "popup.css",
         "popup.html",
+        "confirm.html",
+        "confirm.js",
+        "confirm.css",
         "icons/icon16.png",
         "icons/icon32.png",
         "icons/icon48.png",
@@ -143,7 +160,7 @@ def build():
                 dest = package / "licenses" / "aria2" / filename
                 dest.parent.mkdir(exist_ok=True, parents=True)
                 dest.write_bytes(engine.read(f))
-    for rel in ("README.md", "LICENSE", "THIRD_PARTY.md", "docs/preview.png"):
+    for rel in ("README.md", "LICENSE", "THIRD_PARTY.md", "docs/preview.png", "docs/confirm.png"):
         dest = package / rel
         dest.parent.mkdir(exist_ok=True, parents=True)
         shutil.copy2(ROOT / rel, dest)

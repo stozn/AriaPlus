@@ -8,7 +8,7 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <span class="logo">↓</span>
+      <img class="logo" src="icons/icon32.png" height="27" width="27" alt="">
       <span class="title">AriaPlus</span>
     </div>
     <div id="connStatus" class="conn connecting">连接中...</div>
@@ -17,7 +17,7 @@
 
   <section id="settingsPanel" class="settings hidden">
     <div class="tip-blue">
-      一键配对：打开 AriaPlus →「设置」→ 点击「一键复制扩展连接配置」→ 回到这里点「粘贴配置 JSON」→ 保存。
+      打开 AriaPlus「设置 → 浏览器扩展」，复制扩展连接配置。在这里粘贴配置并保存。
     </div>
     <label class="row">
       <span>接口地址</span>
@@ -35,7 +35,7 @@
     <hr>
     <label class="switch-row">
       <input type="checkbox" id="interceptEnabled">
-      <span>由 AriaPlus 接管浏览器下载</span>
+      <span>下载前弹窗确认使用 AriaPlus 或浏览器</span>
     </label>
     <label class="switch-row">
       <input type="checkbox" id="sniffEnabled">
@@ -47,7 +47,7 @@
     </label>
     <label class="row">
       <span>最小拦截体积</span>
-      <input type="number" id="minSizeMB" min="0" max="1024" step="1" style="width:90px"> <span class="muted">MB（小于此体积的浏览器小下载不拦截，0=全部拦截）</span>
+      <input type="number" id="minSizeMB" min="0" max="1024" step="1" style="width:90px"> <span class="muted">MB，设为 0 可取消大小限制</span>
     </label>
   </section>
 
@@ -68,7 +68,7 @@
       <div id="sniffList" class="list"></div>
       <div class="bottom-bar">
         <button id="btnRefreshSniff" class="ghost">刷新本页资源</button>
-        <button id="btnSendSel" class="primary flex1">发送选中到 AriaPlus</button>
+        <button id="btnSendSel" class="primary flex1">下载选中项</button>
       </div>
       <div id="sniffMsg" class="msg"></div>
     </section>
@@ -91,12 +91,12 @@
       <h4>配对（只需做一次）</h4>
       <ol>
         <li>先打开 AriaPlus 桌面端，点左下角「设置」。</li>
-        <li>在「浏览器扩展」选项卡点「一键复制扩展连接配置」。</li>
+        <li>在「浏览器扩展」选项卡点「复制扩展连接配置」。</li>
         <li>点浏览器右上角扩展图标，打开设置面板 →「粘贴配置 JSON」→「保存设置」。</li>
       </ol>
       <h4>功能说明</h4>
       <ul>
-        <li><b>拦截下载</b>：浏览器触发下载时，若 AriaPlus 在线会立即转交给 AriaPlus（确认任务编号后才取消浏览器下载）；若 AriaPlus 未连接或令牌错误，会保留浏览器原下载不丢失。</li>
+        <li><b>下载确认</b>：符合条件的浏览器下载会先暂停。选择 AriaPlus、浏览器下载或取消。直接关窗会保留暂停的原任务。</li>
         <li><b>嗅探资源</b>：自动捕获网页里播放过的视频(mp4等)、音频、M3U8 播放列表以及页面上的直链，可勾选批量发送到 AriaPlus。</li>
         <li><b>右键菜单</b>：在网页链接或视频上右键 →「使用 AriaPlus 下载此链接」。</li>
       </ul>
