@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 from PySide6.QtCore import QLockFile, QTimer
-from PySide6.QtWidgets import QApplication, QPushButton, QTabWidget
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QTabWidget
 
 from app import ActivationServer, MainWindow, run_desktop
 from dialogs import AddTaskDialog, SettingsDialog
@@ -125,6 +125,34 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual(task.split_combo.value(), 11)
                 task.split_combo.setEditText("78")
                 self.assertNotEqual(task.split_combo.value(), 78)
+            finally:
+                win.worker.shutdown()
+
+    def test_units_are_not_part_of_numeric_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            win = MainWindow(directory, defaults(), online=False)
+            try:
+                dlg = SettingsDialog(win, win.settings)
+                speed = dlg.limit_spin.lineEdit()
+                self.assertEqual(speed.text(), "0")
+                self.assertEqual(speed.findChild(QLabel, "unit").text(), "KB/s")
+                self.assertIn("不限速", dlg.limit_spin.accessibleDescription())
+                dlg.limit_spin.setValue(2048)
+                speed.selectAll()
+                self.assertEqual(speed.selectedText(), "2048")
+                self.assertEqual(dlg.result_settings()["global_speed_limit_kb"], 2048)
+                size = dlg.min_combo.lineEdit()
+                unit = size.findChild(QLabel, "unit")
+                self.assertTrue(unit.isHidden())
+                dlg.auto_cb.click()
+                self.assertFalse(unit.isHidden())
+                self.assertEqual(unit.text(), "MB")
+                dlg.min_combo.setEditText("12")
+                size.selectAll()
+                self.assertEqual(size.selectedText(), "12")
+                self.assertEqual(dlg.result_settings()["min_split_mb"], 12)
+                dlg.auto_cb.click()
+                self.assertTrue(unit.isHidden())
             finally:
                 win.worker.shutdown()
 

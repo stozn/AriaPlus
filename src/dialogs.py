@@ -65,6 +65,18 @@ def control_row(*widgets):
     return row
 
 
+def inline_unit(editor, unit):
+    """Keep the unit visible without including it in editable or copied text."""
+    label = QLabel(unit, editor)
+    label.setObjectName("unit")
+    label.setAttribute(Qt.WA_TransparentForMouseEvents)
+    layout = QHBoxLayout(editor)
+    layout.setContentsMargins(0, 0, 2, 0)
+    layout.addWidget(label, 0, Qt.AlignRight | Qt.AlignVCenter)
+    editor.setTextMargins(0, 0, label.sizeHint().width() + 12, 0)
+    return label
+
+
 def steps(field, *extras):
     field.setButtonSymbols(QSpinBox.NoButtons)
     minus = QPushButton("−")
@@ -386,7 +398,11 @@ class SettingsDialog(QDialog):
         )
         form.addRow("每任务分片数", self.split_combo)
         form.addRow("单服务器连接上限", self.conn_combo)
-        form.addRow("最小分片大小 (MiB)", self.min_combo)
+        form.addRow("最小分片大小", self.min_combo)
+        size_unit = inline_unit(self.min_combo.lineEdit(), "MB")
+        size_unit.setHidden(self.auto_cb.isChecked())
+        self.auto_cb.toggled.connect(size_unit.setHidden)
+        self.min_combo.setAccessibleName("最小分片大小，单位 MB")
 
         self.active_spin = QSpinBox()
         self.active_spin.setRange(1, 50)
@@ -396,8 +412,16 @@ class SettingsDialog(QDialog):
         self.limit_spin = QSpinBox()
         self.limit_spin.setRange(0, 10**8)
         self.limit_spin.setValue(int(settings.get("global_speed_limit_kb", 0)))
-        self.limit_spin.setSuffix(" KB/s（0 为不限速）")
-        main_form.addRow("全局限速", steps(self.limit_spin))
+        self.limit_spin.setAccessibleName("全局限速，单位 KB/s")
+        inline_unit(self.limit_spin.lineEdit(), "KB/s")
+        limit_row = QVBoxLayout()
+        limit_row.setSpacing(4)
+        limit_row.addLayout(steps(self.limit_spin))
+        limit_help = QLabel("设为 0 时不限速")
+        limit_help.setObjectName("muted")
+        self.limit_spin.setAccessibleDescription(limit_help.text())
+        limit_row.addWidget(limit_help)
+        main_form.addRow("全局限速", limit_row)
 
         self.proxy_edit = QLineEdit(settings.get("proxy", ""))
         self.proxy_edit.setPlaceholderText("留空直连，如 http://127.0.0.1:7890")
@@ -409,11 +433,11 @@ class SettingsDialog(QDialog):
 
         def describe():
             if self.auto_cb.isChecked():
-                text = "按文件大小选择最多 1–16 个连接。大小未知时上限为 8，最小分片为 4 MiB。实际连接数由服务器和可拆分范围决定。"
+                text = "按文件大小选择最多 1–16 个连接。大小未知时上限为 8，最小分片为 4 MB。实际连接数由服务器和可拆分范围决定。"
             else:
                 cap = min(self.split_combo.value(), self.conn_combo.value())
                 threshold = 2 * self.min_combo.value()
-                text = f"可直接输入。单台服务器最多 {cap} 个连接，小于 {threshold} MiB 的范围不再拆分。"
+                text = f"可直接输入。单台服务器最多 {cap} 个连接，小于 {threshold} MB 的范围不再拆分。"
             advice.setText(text)
 
         self.auto_cb.toggled.connect(describe)

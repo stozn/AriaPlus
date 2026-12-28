@@ -243,7 +243,7 @@ QFrame#meter {background:#213350; border:1px solid #304360; border-radius:13px;}
 QLabel {background:transparent;}
 QLabel#brand {font:bold 23px "Segoe UI"; color:white;}
 QLabel#title {font-size:24px; font-weight:700; color:#142540;}
-QLabel#muted {color:#63738c; font-size:12px;}
+QLabel#muted, QLabel#unit {color:#63738c; font-size:12px;}
 QLabel#section {color:#a5b6d3; font-size:12px;}
 QLabel#big {font:600 22px "Segoe UI"; color:#f7faff;}
 QLabel#count {font:600 13px "Segoe UI"; color:#3659c2; background:#e1e9ff; border-radius:11px; padding:3px 10px;}
