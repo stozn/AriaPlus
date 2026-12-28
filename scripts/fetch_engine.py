@@ -2,16 +2,19 @@
 
 import hashlib
 import io
+import sys
 import tempfile
 import time
 import urllib.request
 import zipfile
 from pathlib import Path
 
-VERSION = "1.37.0"
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from engine_update import BUNDLED_VERSION as VERSION
+from engine_update import BUNDLED_ZIP_SHA as ZIP_SHA
+
 BASENAME = f"aria2-{VERSION}-win-64bit-build1"
 URL = f"https://github.com/aria2/aria2/releases/download/release-{VERSION}/{BASENAME}.zip"
-ZIP_SHA = "67d015301eef0b612191212d564c5bb0a14b5b9c4796b76454276a4d28d9b288"
 EXE_SHA = "be2099c214f63a3cb4954b09a0becd6e2e34660b886d4c898d260febfe9d70c2"
 ENGINE = Path(__file__).resolve().parents[1] / "engine"
 

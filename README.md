@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/stozn/AriaPlus)](https://github.com/stozn/AriaPlus/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0--only-blue)](LICENSE)
 
-Windows 多线程下载器，支持换链续传、批量下载、浏览器接管和资源列表。界面使用 Python 与 PySide6，实际传输由独立的 aria2c 1.37.0 进程处理。
+Windows 多线程下载器，支持换链续传、批量下载、浏览器接管和资源列表。界面使用 Python 与 PySide6，实际传输由独立的 aria2c 进程处理，内置版本为 1.37.0。
 
 **[下载最新版本](https://github.com/stozn/AriaPlus/releases/latest)** · [查看全部版本](https://github.com/stozn/AriaPlus/releases) · [反馈问题](https://github.com/stozn/AriaPlus/issues)
 
@@ -14,7 +14,7 @@ Windows 多线程下载器，支持换链续传、批量下载、浏览器接管
 
 发布页的 win64.zip 包含桌面程序及配套扩展。只需要扩展时可以单独下载 extension.zip。Windows 用户可用 PowerShell 的 Get-FileHash 命令计算 SHA-256，再与同一版本的 SHA256SUMS.txt 比对。
 
-- **使用便携包**　将 ZIP 解压到可写目录，保持 EXE 与同目录的 _runtime-1.3 文件夹在一起，双击 AriaPlus.exe。
+- **使用便携包**　将 ZIP 解压到可写目录，保持 EXE 与同目录的 _runtime-1.4 文件夹在一起，双击 AriaPlus.exe。
 - **从旧版升级**　右键托盘图标退出旧版，备份 data 文件夹。解压新版并覆盖程序文件，保留原 data 文件夹。在浏览器的扩展管理页重新加载扩展。
 - **恢复窗口**　再次启动同一目录的 AriaPlus，或单击托盘图标，即可恢复隐藏或最小化的窗口。旧版不支持唤醒，首次升级需要先退出旧进程。
 - **使用独立数据**　将便携包解压到一个新目录即可。默认优先读写程序旁的 data 文件夹，目录不可写时改用 %LOCALAPPDATA%\AriaPlus。
@@ -52,7 +52,14 @@ Windows 多线程下载器，支持换链续传、批量下载、浏览器接管
 
 ### 下载引擎
 
-AriaPlus 仅使用随包发布的 aria2c.exe。引擎随整包升级，构建时校验下载归档和引擎文件。旧版配置中的自定义引擎路径会被忽略。「设置 → 高级 → 查看版本更新」可以打开最新版下载页。
+打开「设置 → 高级」，点击「检查引擎更新」。应用仅在点击时查询 [aria2 官方稳定版](https://github.com/aria2/aria2/releases/latest)，无需手动指定引擎路径。
+
+![检查引擎更新](docs/engine.png)
+
+- 如果有更高版本，界面会显示版本号和安装包大小。选择「暂不更新」即可保留原版本，不会下载文件。
+- 点击「更新到…」后，程序在后台下载官方 Windows x64 包，核对 SHA-256 并验证引擎返回的版本号。无法验证的包不会安装。
+- 显示「等待重启」后，当前下载继续使用原引擎。方便时右键托盘图标选择「退出」，再启动 AriaPlus。更新独立于设置页的保存按钮。
+- 更新文件保存在 data/engine_data/updates。启动时会重新校验文件，如果文件已损坏或新版本启动失败，会回退到随包提供的引擎。
 
 ## 浏览器扩展
 
@@ -108,7 +115,7 @@ node tests\test_extension.js
 ## 自动测试和发布
 
 - **推送分支和 Pull Request**　运行 Python 静态检查、扩展交接模拟、Windows 离屏界面测试和本机下载测试。用 PyInstaller 构建可执行文件，验证启动和退出，再上传两个 ZIP 和 SHA-256 清单到 [Actions](https://github.com/stozn/AriaPlus/actions)。构建产物保留 14 天。
-- **发布新版本**　同步更新 src/options.py 中的 VERSION 和 extension/manifest.json 中的 version，例如 1.3.0。合并进 main 并通过所有检查后，自动创建 v1.3.0 标签及 GitHub Release。已发布的版本不会被覆盖。
+- **发布新版本**　同步更新 src/options.py 中的 VERSION 和 extension/manifest.json 中的 version，例如 1.4.0。合并进 main 并通过所有检查后，自动创建 v1.4.0 标签及 GitHub Release。已发布的版本不会被覆盖。
 - **手动触发**　也可推送与代码版本一致的 v 开头标签，或在 Actions 页面选择 Run workflow。只有 main 和匹配的版本标签允许发布。PR 没有发布权限。
 - **扩展签名**　CI 提供解压版扩展。签名私钥只留在开发者本地，禁止将其加入仓库或构建产物。
 
@@ -122,6 +129,7 @@ node tests\test_extension.js
 - **src/dialogs.py、src/widgets.py**　表单、任务列表绘制、图标、速度曲线与样式
 - **src/service.py**　串行任务操作、状态合并、元数据和设置持久化
 - **src/options.py**　下载参数、文件名及链接校验
+- **src/engine_update.py、src/update_panel.py**　查询官方稳定版、验证下载和管理引擎更新状态
 - **src/engine.py**　aria2c 进程、JSON-RPC、换链、断点与会话
 - **src/launcher.py、src/native.py**　桌面和原生通信入口、注册和二进制消息处理
 - **src/bridge.py**　桌面内部转发和任务确认

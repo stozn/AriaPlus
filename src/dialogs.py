@@ -3,8 +3,8 @@
 import os
 from html import escape
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QIntValidator, QPainter
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QIntValidator, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -449,14 +449,20 @@ class SettingsDialog(QDialog):
         main_form.addRow("关闭行为", self.close_tray_cb)
         main_form.addRow(hint("再次启动 AriaPlus 可恢复窗口。要完全退出，请右键点击托盘图标并选择「退出」。"))
 
-        version = parent.service.engine.version
-        version_label = QLabel("aria2 " + version if version else "内置 aria2")
-        releases = QPushButton("查看版本更新")
-        releases.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl("https://github.com/stozn/AriaPlus/releases/latest"))
-        )
-        advanced.addRow("下载引擎", control_row(version_label, releases))
-        advanced.addRow(hint("引擎随 AriaPlus 一起更新，解压新版便携包即可使用配套版本。"))
+        self.updates = parent.engine_updates
+        self.version_label = QLabel()
+        self.check_engine = QPushButton()
+        self.check_engine.setAutoDefault(False)
+        self.check_engine.clicked.connect(self.updates.run)
+        self.skip_engine = QPushButton("暂不更新")
+        self.skip_engine.setAutoDefault(False)
+        self.skip_engine.clicked.connect(self.updates.defer)
+        advanced.addRow("下载引擎", control_row(self.version_label, self.skip_engine, self.check_engine))
+        self.update_info = hint("")
+        self.update_info.setTextFormat(Qt.PlainText)
+        advanced.addRow(self.update_info)
+        self.updates.changed.connect(self.refresh_update)
+        self.refresh_update()
         self.ua_edit = QLineEdit(settings.get("user_agent", DEFAULT_UA))
         self.ua_edit.setCursorPosition(0)
         advanced.addRow("默认 User-Agent", self.ua_edit)
@@ -474,6 +480,14 @@ class SettingsDialog(QDialog):
         note.setObjectName("muted")
         gl.addRow(note)
         lay.addWidget(actions(self, "保存"))
+
+    def refresh_update(self):
+        state = self.updates
+        self.version_label.setText("aria2 " + state.current)
+        self.check_engine.setText(state.caption)
+        self.check_engine.setEnabled(not state.busy and not state.ready)
+        self.skip_engine.setVisible(bool(state.available and not state.busy))
+        self.update_info.setText(state.message)
 
     def _pick_dir(self):
         d = QFileDialog.getExistingDirectory(self, "选择默认下载目录", self.dir_edit.text())

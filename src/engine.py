@@ -15,6 +15,7 @@ import time
 from contextlib import suppress
 from pathlib import Path
 
+import engine_update
 from options import clean_urls, connection_options, origin
 
 
@@ -51,6 +52,9 @@ class AriaEngine:
         self.session_file = Path(self.data_dir) / "aria2.session"
         self.pending = Path(self.data_dir) / "aria2.pending"
         self.last_checkpoint = 0
+        self.update_warning = ""
+        self._selected = None
+        self._checked_update = False
 
     def _publish_session(self):
         # aria2 can serialize arbitrary headers. Never keep cookies in the restore file.
@@ -77,7 +81,30 @@ class AriaEngine:
             self.last_checkpoint = time.monotonic()
 
     def start(self):
-        exe = get_aria2_path()
+        # A completed update is picked up only by a new desktop session.
+        if not self._checked_update:
+            self._checked_update = True
+            try:
+                self._selected = engine_update.selected(self.data_dir)
+            except engine_update.UpdateError as exc:
+                self.update_warning = str(exc)
+        if self._selected:
+            expected, exe = self._selected
+            try:
+                self._launch(exe)
+                if self.version != expected:
+                    raise RuntimeError("引擎版本不匹配")
+                return
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                self.stop(force=True)
+                engine_update.reject_failed(self.data_dir, exe)
+                self._selected = None
+                self.update_warning = "新版引擎启动失败，已恢复内置版本。"
+                self.port = find_free_port()
+                self.secret = secrets.token_hex(16)
+        self._launch(get_aria2_path())
+
+    def _launch(self, exe):
         self._publish_session()
         env = os.environ.copy()
         # Avoid inheriting IDE/sandbox proxy env vars silently for downloads

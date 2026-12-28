@@ -38,6 +38,7 @@ from dialogs import AddTaskDialog, DetailDialog, ReplaceUrlDialog, SettingsDialo
 from native import SESSION, data_path, register, unregister
 from options import VERSION, clean_urls, normalize
 from service import Downloads, load_json, readable_size, save_json
+from update_panel import EngineUpdates
 from widgets import STATUS_TEXT, STYLE, TaskDelegate, TaskItem, TransferGraph, empty_art, icon, source_text
 
 FILTERS = {
@@ -81,6 +82,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.settings = settings
         self.service = Downloads(data_dir, settings)
+        self.engine_updates = EngineUpdates(self.service.engine, self)
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="aria")
         self.finished.connect(self._deliver, Qt.QueuedConnection)
         self._quitting = self.polling = self.busy = self.refresh_again = False
@@ -405,6 +407,7 @@ class MainWindow(QMainWindow):
             self.timer.start(4000)
             return
         self.render(rows, stat, version)
+        self.engine_updates.engine_ready()
         delay = 750 if int(stat["numActive"]) and self.isVisible() else 2200
         self.timer.start(0 if self.refresh_again else delay)
         self.refresh_again = False
@@ -707,6 +710,7 @@ class MainWindow(QMainWindow):
         dlg = SettingsDialog(self, self.settings)
         if dlg.exec() == QDialog.Accepted:
             self.save_settings(normalize(dlg.result_settings()))
+        dlg.deleteLater()
 
     def save_settings(self, settings):
         def done(future):

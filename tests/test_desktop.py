@@ -156,6 +156,45 @@ class DesktopTests(unittest.TestCase):
             finally:
                 win.worker.shutdown()
 
+    def test_engine_update_needs_a_second_click(self):
+        from engine_update import Release, UpdateError
+
+        with tempfile.TemporaryDirectory() as directory:
+            win = MainWindow(directory, defaults(), online=False)
+            state = win.engine_updates
+            item = Release("1.41.0", 1, 2048000, "0" * 64)
+            try:
+                dlg = SettingsDialog(win, win.settings)
+                with (
+                    patch(
+                        "engine_update.check_latest", side_effect=[None, UpdateError("连接失败"), item, item]
+                    ) as check,
+                    patch("engine_update.prepare") as prepare,
+                ):
+                    self.assertFalse(check.called)
+                    dlg.check_engine.click()
+                    wait_for(lambda: not state.busy)
+                    self.assertIn("最新稳定版", dlg.update_info.text())
+                    dlg.check_engine.click()
+                    wait_for(lambda: not state.busy)
+                    self.assertIn("连接失败", dlg.update_info.text())
+                    dlg.check_engine.click()
+                    wait_for(lambda: not state.busy)
+                    self.assertIn(item.version, dlg.check_engine.text())
+                    self.assertFalse(prepare.called)
+                    dlg.skip_engine.click()
+                    self.assertIsNone(state.available)
+                    self.assertFalse(prepare.called)
+                    dlg.check_engine.click()
+                    wait_for(lambda: not state.busy)
+                    dlg.check_engine.click()
+                    wait_for(lambda: not state.busy)
+                    prepare.assert_called_once_with(win.service.engine.data_dir, item)
+                    self.assertTrue(state.ready)
+                    self.assertFalse(dlg.check_engine.isEnabled())
+            finally:
+                win.worker.shutdown()
+
     def test_activation_when_named_pipes_are_denied(self):
         # An empty server name forces QLocalServer.listen to fail without
         # patching the native Qt method.

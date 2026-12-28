@@ -189,6 +189,7 @@ def build():
         "docs/preview.png",
         "docs/confirm.png",
         "docs/connections.png",
+        "docs/engine.png",
     ):
         dest = package / rel
         dest.parent.mkdir(exist_ok=True, parents=True)
