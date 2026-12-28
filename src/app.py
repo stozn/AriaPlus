@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 
 from bridge import start_bridge
 from dialogs import AddTaskDialog, DetailDialog, ReplaceUrlDialog, SettingsDialog
+from native import SESSION, data_path, register, unregister
 from options import VERSION, clean_urls, normalize
 from service import Downloads, load_json, readable_size, save_json
 from widgets import STATUS_TEXT, STYLE, TaskDelegate, TaskItem, TransferGraph, empty_art, icon, source_text
@@ -84,7 +85,7 @@ class MainWindow(QMainWindow):
         self.finished.connect(self._deliver, Qt.QueuedConnection)
         self._quitting = self.polling = self.busy = self.refresh_again = False
         self.bridge_srv = None
-        self.effective_bridge_port = None
+        self.browser_status = "浏览器连接未启用"
         self.mode = "all"
         self.items, self.rows = {}, {}
         self.pending_select = None
@@ -106,20 +107,37 @@ class MainWindow(QMainWindow):
 
     def _bridge(self):
         try:
-            self.bridge_srv = start_bridge(
-                self.settings["bridge_port"],
-                self.settings["bridge_token"],
-                lambda: self.service.summary,
-                self._browser_add,
-            )
-            self.effective_bridge_port = self.bridge_srv.server_port
-            self.connection.setToolTip(f"可在设置中复制浏览器配置，当前端口 {self.effective_bridge_port}")
-            if self.settings["bridge_port"] and self.effective_bridge_port != self.settings["bridge_port"]:
-                self.notice(
-                    f"扩展端口已占用，本次使用 {self.effective_bridge_port}。请重新复制配对配置。", True
-                )
+            self.bridge_srv = start_bridge(lambda: self.service.summary, self._browser_add)
         except OSError as exc:
             self.notice(f"浏览器连接未启动 · {exc}", True)
+
+    def configure_browser(self, *, packaged):
+        directory = self.service.path
+        if not self.bridge_srv:
+            self.browser_status = "本机连接服务启动失败"
+            return
+        try:
+            if self.settings["browser_enabled"]:
+                save_json(
+                    directory / SESSION,
+                    {
+                        "pid": os.getpid(),
+                        "port": self.bridge_srv.server_port,
+                        "secret": self.bridge_srv.bridge_token,
+                    },
+                )
+                if packaged:
+                    register(directory)
+                self.browser_status = "已启用自动连接" if packaged else "请使用 Windows 便携版自动连接"
+            else:
+                (directory / SESSION).unlink(missing_ok=True)
+                if packaged:
+                    unregister(directory)
+                self.browser_status = "浏览器连接已关闭"
+        except OSError as exc:
+            self.browser_status = "浏览器连接设置失败"
+            self.notice(f"{self.browser_status} · {exc}", True)
+        self.connection.setToolTip(self.browser_status)
 
     def _browser_add(self, spec):
         if self._quitting:
@@ -569,7 +587,8 @@ class MainWindow(QMainWindow):
                 mirror = dlg.mirror_cb.isChecked()
                 params = dict(
                     dir=directory,
-                    split=dlg.split_spin.value(),
+                    auto_connections=dlg.auto_cb.isChecked(),
+                    split=None if dlg.auto_cb.isChecked() else dlg.split_combo.value(),
                     proxy=dlg.proxy_edit.text().strip(),
                     user_agent=dlg.ua_edit.text().strip(),
                     referer=dlg.referer_edit.text().strip(),
@@ -694,11 +713,9 @@ class MainWindow(QMainWindow):
             if future.exception():
                 self.notice(f"设置保存失败 · {future.exception()}", True)
                 return
-            restart = any(self.settings[k] != settings[k] for k in ("bridge_port", "aria2_path"))
             self.settings = settings
-            if self.bridge_srv:
-                self.bridge_srv.bridge_token = settings["bridge_token"]
-            self.notice("设置已保存，端口或下载引擎将在重启后更新" if restart else "设置已保存")
+            self.notice("设置已保存")
+            self.configure_browser(packaged=bool(getattr(sys, "frozen", False)))
             self.refresh()
 
         self.dispatch(self.service.configure, done, settings)
@@ -793,23 +810,6 @@ class MainWindow(QMainWindow):
         if future.exception():
             QMessageBox.warning(self, "退出时保存失败", str(future.exception()))
         QApplication.instance().quit()
-
-
-def data_path():
-    base = (
-        Path(sys.executable).parent
-        if getattr(sys, "frozen", False)
-        else Path(__file__).resolve().parent.parent
-    )
-    path = base / "data"
-    try:
-        path.mkdir(exist_ok=True)
-        with tempfile.TemporaryFile(dir=path):
-            pass
-    except OSError:
-        path = Path(os.environ.get("LOCALAPPDATA", base)) / "AriaPlus"
-        path.mkdir(parents=True, exist_ok=True)
-    return path
 
 
 def activation_name(directory):
@@ -908,12 +908,13 @@ def run_desktop(app, directory, *, check_only=False):
     try:
         settings = normalize(load_json(directory / "config.json"))
         if check_only:
-            settings.update(default_dir=str(directory), bridge_port=0)
+            settings.update(default_dir=str(directory))
         save_json(directory / "config.json", settings)
         window = MainWindow(directory, settings)
         server = ActivationServer(directory, window)
         window.show()
         if not check_only:
+            window.configure_browser(packaged=bool(getattr(sys, "frozen", False)))
             return app.exec()
 
         # No user files or external downloads. Exercise the real startup and shutdown paths.
@@ -943,6 +944,10 @@ def run_desktop(app, directory, *, check_only=False):
     finally:
         if server:
             server.close()
+        try:
+            (directory / SESSION).unlink(missing_ok=True)
+        except OSError:
+            pass
         lock.unlock()
 
 

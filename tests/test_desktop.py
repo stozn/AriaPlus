@@ -13,8 +13,18 @@ from PySide6.QtCore import QLockFile, QTimer
 from PySide6.QtWidgets import QApplication, QPushButton, QTabWidget
 
 from app import ActivationServer, MainWindow, run_desktop
-from dialogs import SettingsDialog
-from options import VERSION, clean_urls, connection_options, defaults, safe_name, task_options
+from dialogs import AddTaskDialog, SettingsDialog
+from native import SESSION, forward
+from options import (
+    VERSION,
+    auto_profile,
+    clean_urls,
+    connection_options,
+    defaults,
+    normalize,
+    safe_name,
+    task_options,
+)
 from self_test import QS, Handler
 from service import Downloads, load_json
 
@@ -71,26 +81,50 @@ class OptionsTests(unittest.TestCase):
 
 
 class DesktopTests(unittest.TestCase):
-    def test_engine_setting_and_step_controls(self):
+    def test_connection_profiles_and_editors(self):
+        self.assertEqual(auto_profile(), (8, 8, 4))
+        self.assertEqual(auto_profile(4 << 20), (1, 1, 4))
+        self.assertEqual(auto_profile(8 << 20), (4, 4, 2))
+        self.assertEqual(auto_profile(32 << 20), (8, 8, 4))
+        self.assertEqual(auto_profile(256 << 20), (16, 16, 8))
+        self.assertEqual(auto_profile(1 << 30), (16, 16, 16))
+        self.assertEqual(task_options(defaults(), {"size": 4000})["split"], "1")
+        cfg = normalize(dict(aria2_path="C:/tools/test.exe", bridge_token="old", max_active=1))
+        self.assertTrue(cfg["auto_connections"])
+        self.assertNotIn("aria2_path", cfg)
+        self.assertNotIn("bridge_token", cfg)
+        self.assertFalse(normalize({"split": 7})["auto_connections"])
         with tempfile.TemporaryDirectory() as directory:
-            cfg = dict(defaults(), aria2_path="C:/tools/aria2c.exe", max_active=1)
             win = MainWindow(directory, cfg, online=False)
             try:
                 dlg = SettingsDialog(win, cfg)
                 tabs = dlg.findChild(QTabWidget)
                 tabs.setCurrentIndex(0)
-                self.assertFalse(dlg.aria2_path_edit.isVisibleTo(dlg))
                 buttons = tabs.currentWidget().findChildren(QPushButton, "step")
                 self.assertFalse(buttons[0].isEnabled())
                 buttons[1].click()
                 self.assertEqual(dlg.result_settings()["max_active"], 2)
-                tabs.setCurrentIndex(tabs.count() - 1)
-                self.assertTrue(dlg.aria2_path_edit.isVisibleTo(dlg))
-                self.assertEqual(dlg.result_settings()["aria2_path"], cfg["aria2_path"])
-                reset = next(b for b in dlg.findChildren(QPushButton) if b.text() == "使用内置")
-                reset.click()
-                self.assertEqual(dlg.result_settings()["aria2_path"], "")
-                self.assertTrue(cfg["aria2_path"])
+                tabs.setCurrentIndex(1)
+                self.assertFalse(dlg.split_combo.isEnabled())
+                dlg.auto_cb.click()
+                for widget, value in zip([dlg.split_combo, dlg.conn_combo, dlg.min_combo], [13, 7, 5]):
+                    self.assertTrue(widget.isEditable() and widget.isEnabled())
+                    self.assertGreater(widget.count(), 4)
+                    widget.setEditText(str(value))
+                manual = dlg.result_settings()
+                self.assertEqual(
+                    connection_options(manual),
+                    {"split": "13", "max-connection-per-server": "7", "min-split-size": "5M"},
+                )
+                dlg.auto_cb.click()
+                self.assertEqual(connection_options(dlg.result_settings())["split"], "8")
+                dlg.auto_cb.click()
+                self.assertEqual(dlg.min_combo.value(), 5)
+                task = AddTaskDialog(win, manual)
+                task.split_combo.setEditText("11")
+                self.assertEqual(task.split_combo.value(), 11)
+                task.split_combo.setEditText("78")
+                self.assertNotEqual(task.split_combo.value(), 78)
             finally:
                 win.worker.shutdown()
 
@@ -149,7 +183,7 @@ class DesktopTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             cfg = dict(
                 defaults(),
-                bridge_port=0,
+                auto_connections=False,
                 default_dir=d,
                 split=64,
                 max_conn_per_server=3,
@@ -160,13 +194,13 @@ class DesktopTests(unittest.TestCase):
             win.show()
 
             def request(payload, token=None, method="POST"):
-                c = http.client.HTTPConnection("127.0.0.1", win.effective_bridge_port, timeout=10)
+                c = http.client.HTTPConnection("127.0.0.1", win.bridge_srv.server_port, timeout=10)
                 try:
                     c.request(
                         method,
                         "/api/add" if method == "POST" else "/api/status",
                         json.dumps(payload),
-                        {"X-AriaPlus-Token": token or cfg["bridge_token"]},
+                        {"X-AriaPlus-Token": token or win.bridge_srv.bridge_token},
                     )
                     resp = c.getresponse()
                     return resp.status, json.loads(resp.read())
@@ -182,6 +216,21 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual(opts["split"], "64")
                 self.assertEqual(request({}, method="GET")[1]["version"], VERSION)
                 self.assertEqual(request({}, token="invalid")[0], 401)
+                directory = Path(d)
+                win.configure_browser(packaged=False)
+                self.assertFalse(forward(directory, {"action": "status"})["ok"])
+                (directory / "desktop.lock").write_text(str(os.getpid()))
+                self.assertEqual(forward(directory, {"action": "status"})["version"], VERSION)
+                self.assertFalse(
+                    forward(
+                        directory,
+                        {"action": "add", "task": {"url": "https://example.org", "dir": "D:/other"}},
+                    )["ok"]
+                )
+                win.settings["browser_enabled"] = False
+                win.configure_browser(packaged=False)
+                self.assertFalse((directory / SESSION).exists())
+                self.assertFalse(forward(directory, {"action": "status"})["ok"])
                 self.assertEqual(request([])[0], 400)
                 self.assertEqual(request({"url": "incorrect"})[0], 400)
                 body = dict(

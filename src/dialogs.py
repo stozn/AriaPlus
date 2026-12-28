@@ -1,14 +1,14 @@
 """Task editors use copies of the settings and the latest published task snapshot."""
 
-import json
 import os
-import secrets
 from html import escape
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QIntValidator, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -87,6 +87,55 @@ def steps(field, *extras):
     return control_row(field, minus, plus, *extras)
 
 
+class NumberChoice(QComboBox):
+    """Offer presets without restricting the user to the listed values."""
+
+    def __init__(self, current, presets, auto):
+        super().__init__()
+        self.previous = int(current)
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.NoInsert)
+        self.setCompleter(None)
+        self.lineEdit().setMaxLength(4)
+        self.addItems([str(n) for n in presets])
+        self.lineEdit().setValidator(QIntValidator(1, presets[-1], self))
+        self.setEditText(str(current))
+        self.lineEdit().editingFinished.connect(self._commit)
+        self.setToolTip(f"选择常用值，或输入 1 到 {presets[-1]} 之间的整数")
+        auto.toggled.connect(self._automatic)
+        self._automatic(auto.isChecked())
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.isEnabled():
+            painter = QPainter(self)
+            icon("chevron").paint(painter, self.width() - 25, (self.height() - 16) // 2, 16, 16)
+            painter.end()
+
+    def _commit(self):
+        if self.isEnabled():
+            self.previous = self.value()
+            self.setEditText(str(self.previous))
+
+    def _automatic(self, enabled):
+        if enabled:
+            self._commit()
+        self.setEnabled(not enabled)
+        self.setEditText("自动" if enabled else str(self.previous))
+
+    def value(self):
+        text = self.currentText().strip()
+        if text.isascii() and text.isdecimal() and 1 <= int(text) <= self.lineEdit().validator().top():
+            return int(text)
+        return self.previous
+
+
+def automatic_mode(settings):
+    auto = QCheckBox("自动选择分片和连接数")
+    auto.setChecked(settings.get("auto_connections", True))
+    return auto
+
+
 def more_options(dialog, layout, extra):
     button = QToolButton()
     button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
@@ -149,10 +198,9 @@ class AddTaskDialog(QDialog):
         self.name_edit.setPlaceholderText("留空自动识别文件名")
         form.addRow("文件名", self.name_edit)
 
-        self.split_spin = QSpinBox()
-        self.split_spin.setRange(1, 64)
-        self.split_spin.setValue(int(settings.get("split", 16)))
-        form.addRow("每任务分片数", steps(self.split_spin))
+        self.auto_cb = automatic_mode(settings)
+        self.split_combo = NumberChoice(settings["split"], (1, 2, 4, 8, 16, 32, 64), self.auto_cb)
+        form.addRow("每任务分片数", control_row(self.split_combo, self.auto_cb))
 
         lay.addLayout(form)
         extra = QWidget()
@@ -329,27 +377,21 @@ class SettingsDialog(QDialog):
         b.clicked.connect(lambda: self._pick_dir())
         main_form.addRow("默认下载目录", control_row(self.dir_edit, b))
 
-        self.split_spin = QSpinBox()
-        self.split_spin.setRange(1, 64)
-        self.split_spin.setValue(int(settings.get("split", 16)))
-        form.addRow("每任务分片数", steps(self.split_spin))
-
-        self.conn_spin = QSpinBox()
-        self.conn_spin.setRange(1, 16)
-        self.conn_spin.setValue(int(settings.get("max_conn_per_server", 16)))
-        form.addRow("每台服务器连接上限", steps(self.conn_spin))
+        self.auto_cb = automatic_mode(settings)
+        form.addRow("连接策略", self.auto_cb)
+        self.split_combo = NumberChoice(settings["split"], (1, 2, 4, 8, 16, 32, 64), self.auto_cb)
+        self.conn_combo = NumberChoice(settings["max_conn_per_server"], (1, 2, 4, 6, 8, 12, 16), self.auto_cb)
+        self.min_combo = NumberChoice(
+            settings["min_split_mb"], (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024), self.auto_cb
+        )
+        form.addRow("每任务分片数", self.split_combo)
+        form.addRow("单服务器连接上限", self.conn_combo)
+        form.addRow("最小分片大小 (MiB)", self.min_combo)
 
         self.active_spin = QSpinBox()
         self.active_spin.setRange(1, 50)
         self.active_spin.setValue(int(settings.get("max_active", 5)))
         main_form.addRow("同时下载任务数", steps(self.active_spin))
-
-        self.min_split_spin = QSpinBox()
-        self.min_split_spin.setRange(1, 1024)
-        self.min_split_spin.setValue(int(settings.get("min_split_mb", 4)))
-        self.min_split_spin.setSuffix(" MB")
-        self.min_split_spin.setToolTip("aria2 最小分片大小（最小 1MB），小文件会按此值自动减少分段数")
-        form.addRow("最小分片大小", steps(self.min_split_spin))
 
         self.limit_spin = QSpinBox()
         self.limit_spin.setRange(0, 10**8)
@@ -362,89 +404,73 @@ class SettingsDialog(QDialog):
         pbtn = QPushButton("填入 7890")
         pbtn.clicked.connect(lambda: self.proxy_edit.setText("http://127.0.0.1:7890"))
         form.addRow("全局代理", control_row(self.proxy_edit, pbtn))
-        form.addRow(hint("每个任务可同时下载多个分片。单台服务器最多允许 16 个连接，小文件会自动减少分片。"))
+        advice = hint("")
+        form.addRow(advice)
+
+        def describe():
+            if self.auto_cb.isChecked():
+                text = "按文件大小选择最多 1–16 个连接。大小未知时上限为 8，最小分片为 4 MiB。实际连接数由服务器和可拆分范围决定。"
+            else:
+                cap = min(self.split_combo.value(), self.conn_combo.value())
+                threshold = 2 * self.min_combo.value()
+                text = f"可直接输入。单台服务器最多 {cap} 个连接，小于 {threshold} MiB 的范围不再拆分。"
+            advice.setText(text)
+
+        self.auto_cb.toggled.connect(describe)
+        for combo in (self.split_combo, self.conn_combo, self.min_combo):
+            combo.currentTextChanged.connect(describe)
+        describe()
         self.close_tray_cb = QCheckBox("关闭窗口后缩至系统托盘并继续下载")
         self.close_tray_cb.setChecked(bool(settings.get("close_to_tray", True)))
         main_form.addRow("关闭行为", self.close_tray_cb)
         main_form.addRow(hint("再次启动 AriaPlus 可恢复窗口。要完全退出，请右键点击托盘图标并选择「退出」。"))
 
-        advanced.addRow(
-            hint(
-                "AriaPlus 内置 aria2 下载引擎，负责分片下载和断点续传。只有需要使用其他版本时才需选择可信的 aria2c.exe，重启后生效。"
-            )
+        version = parent.service.engine.version
+        version_label = QLabel("aria2 " + version if version else "内置 aria2")
+        releases = QPushButton("查看版本更新")
+        releases.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl("https://github.com/stozn/AriaPlus/releases/latest"))
         )
-        self.aria2_path_edit = QLineEdit(settings.get("aria2_path", ""))
-        self.aria2_path_edit.setPlaceholderText("默认使用内置 aria2")
-        choose = QPushButton("选择文件")
-        choose.clicked.connect(self._pick_engine)
-        reset = QPushButton("使用内置")
-        reset.clicked.connect(self.aria2_path_edit.clear)
-        advanced.addRow("下载引擎", control_row(self.aria2_path_edit, choose, reset))
+        advanced.addRow("下载引擎", control_row(version_label, releases))
+        advanced.addRow(hint("引擎随 AriaPlus 一起更新，解压新版便携包即可使用配套版本。"))
         self.ua_edit = QLineEdit(settings.get("user_agent", DEFAULT_UA))
         self.ua_edit.setCursorPosition(0)
         advanced.addRow("默认 User-Agent", self.ua_edit)
-        gl.addRow(hint("复制连接配置，在浏览器扩展中粘贴并保存。扩展会在提交任务前弹窗确认。"))
-        self.bridge_port_spin = QSpinBox()
-        self.bridge_port_spin.setRange(1024, 65535)
-        self.bridge_port_spin.setValue(int(settings.get("bridge_port", 19527)))
-        current_port = QLabel("当前端口   " + str(parent.effective_bridge_port or "未连接"))
-        gl.addRow("通信端口", steps(self.bridge_port_spin, current_port))
-
-        self.bridge_token_edit = QLineEdit(settings.get("bridge_token", ""))
-        gen_b = QPushButton("随机生成")
-        gen_b.clicked.connect(lambda: self.bridge_token_edit.setText(secrets.token_hex(12)))
-        gl.addRow("安全令牌", control_row(self.bridge_token_edit, gen_b))
-        self.bridge_token_edit.setEchoMode(QLineEdit.Password)
-        self._cp_btn = QPushButton("复制扩展连接配置")
-        self._cp_btn.clicked.connect(self.copy_bridge_config)
-        gl.addRow("", self._cp_btn)
-        note = QLabel("修改端口后请重启。重新生成令牌后请保存设置，并重新配对扩展。")
+        self.browser_cb = QCheckBox("启动时自动连接 Chrome 扩展")
+        self.browser_cb.setChecked(settings.get("browser_enabled", True))
+        gl.addRow(self.browser_cb)
+        gl.addRow("当前状态", QLabel(parent.browser_status))
+        gl.addRow(
+            hint(
+                "在 Chrome 的扩展程序页面加载便携包里的 extension 文件夹。保持 AriaPlus 运行即可自动连接，下载前会弹窗确认。"
+            )
+        )
+        note = QLabel("移动便携版后，重新启动一次即可更新连接。取消勾选并保存可移除本机注册。")
+        note.setWordWrap(True)
         note.setObjectName("muted")
         gl.addRow(note)
         lay.addWidget(actions(self, "保存"))
-
-    def _pick_engine(self):
-        path, _ = QFileDialog.getOpenFileName(
-            self, "选择 aria2 下载引擎", self.aria2_path_edit.text(), "aria2 (aria2c.exe);;程序 (*.exe)"
-        )
-        if path:
-            self.aria2_path_edit.setText(os.path.normpath(path))
 
     def _pick_dir(self):
         d = QFileDialog.getExistingDirectory(self, "选择默认下载目录", self.dir_edit.text())
         if d:
             self.dir_edit.setText(d)
 
-    def copy_bridge_config(self):
-        port = self.parent().effective_bridge_port or self.bridge_port_spin.value()
-        obj = json.dumps(
-            {
-                "bridge_url": f"http://127.0.0.1:{port}",
-                "token": self.bridge_token_edit.text().strip(),
-            },
-            ensure_ascii=False,
-            indent=2,
-        )
-        QApplication.clipboard().setText(obj)
-        self._cp_btn.setText("已复制，请粘贴到扩展中")
-
     def result_settings(self):
         s = dict(self.settings)
         s.update(
             {
                 "default_dir": self.dir_edit.text().strip(),
-                "split": self.split_spin.value(),
-                "max_conn_per_server": self.conn_spin.value(),
+                "split": self.split_combo.value(),
+                "max_conn_per_server": self.conn_combo.value(),
                 "max_active": self.active_spin.value(),
-                "min_split_mb": self.min_split_spin.value(),
+                "min_split_mb": self.min_combo.value(),
                 "global_speed_limit_kb": self.limit_spin.value(),
                 "proxy": self.proxy_edit.text().strip(),
                 "user_agent": self.ua_edit.text().strip() or DEFAULT_UA,
                 "close_to_tray": self.close_tray_cb.isChecked(),
-                "aria2_path": self.aria2_path_edit.text().strip(),
-                "bridge_port": self.bridge_port_spin.value(),
-                "bridge_token": self.bridge_token_edit.text().strip()
-                or self.settings.get("bridge_token", ""),
+                "auto_connections": self.auto_cb.isChecked(),
+                "browser_enabled": self.browser_cb.isChecked(),
             }
         )
         return s

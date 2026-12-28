@@ -5,10 +5,15 @@ const DEFAULT_SETTINGS = {
   interceptEnabled: true,
   sniffEnabled: true,
   sendCookies: false,
-  minSizeMB: 2,
-  bridgeUrl: 'http://127.0.0.1:19527',
-  token: ''
+  minSizeMB: 2
 };
+
+const NATIVE_HOST = 'com.stozn.ariaplus';
+function preferences(data) {
+  return Object.fromEntries(Object.entries(DEFAULT_SETTINGS).map(([key, fallback]) =>
+    [key, typeof data?.[key] === typeof fallback ? data[key] : fallback]
+  ));
+}
 
 let settings = { ...DEFAULT_SETTINGS };
 let sniffStore = {}; // tabId (string) -> [item]
@@ -18,7 +23,9 @@ let lastNotifyTime = 0;
 const readyPromise = (async () => {
   try {
     const data = await chrome.storage.local.get(['settings']);
-    settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+    settings = preferences(data.settings);
+    // Drop credentials left by pre-1.3 extensions.
+    if (data.settings && ('token' in data.settings || 'bridgeUrl' in data.settings)) await saveSettings();
     if (cache) sniffStore = (await cache.get('sniffStore')).sniffStore || {};
     await chrome.storage.local.remove('sniffStore');
   } catch (e) {
@@ -203,29 +210,16 @@ function buildAuthPayload(url, referer, extra) {
   })();
 }
 
-function localAddress(raw) {
-  const u = new URL(raw || DEFAULT_SETTINGS.bridgeUrl);
-  if (u.protocol !== 'http:' || !['127.0.0.1', 'localhost'].includes(u.hostname) ||
-      u.username || u.password || u.pathname !== '/' || u.search || u.hash) {
-    throw new Error('仅支持本机 AriaPlus 地址');
+async function nativeRequest(action, task, size) {
+  try {
+    const reply = await chrome.runtime.sendNativeMessage(NATIVE_HOST, {
+      action, ...(task ? {task, size: Number.isSafeInteger(size) && size > 0 ? size : 0} : {})
+    });
+    if (reply && typeof reply.ok === 'boolean') return reply;
+  } catch {
+    // Chrome only exposes a native host to the registered extension.
   }
-  return u.origin;
-}
-
-async function callBridge(path, method = 'GET', body) {
-  const base = localAddress(settings.bridgeUrl);
-  if (method === 'POST' && !settings.token) throw new Error('请先配对');
-  const headers = { 'Content-Type': 'application/json' };
-  if (settings.token) headers['X-AriaPlus-Token'] = settings.token;
-  const opts = { method, headers, cache: 'no-store', redirect: 'error', credentials: 'omit' };
-  if (body !== undefined) opts.body = JSON.stringify(body);
-  if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
-    opts.signal = AbortSignal.timeout(8000);
-  }
-  const resp = await fetch(base + path, opts);
-  let data = null;
-  try { data = await resp.json(); } catch (e) { data = {}; }
-  return { httpStatus: resp.status, data };
+  return {ok:false, error:'请启动 AriaPlus 1.3 或更新版本，并在桌面端启用浏览器扩展。'};
 }
 
 async function notifyUser(title, message, urgent) {
@@ -281,7 +275,7 @@ chrome.downloads.onCreated.addListener(item => {
 
 async function handleCreatedDownload(item) {
   await readyPromise;
-  if (!settings.interceptEnabled || !settings.token || item.state !== 'in_progress' || item.paused) return;
+  if (!settings.interceptEnabled || item.state !== 'in_progress' || item.paused) return;
   const url = item.finalUrl || item.url || '';
   if (!/^https?:/i.test(url)) return;
   const filename = (item.filename || '').split(/[\\/]/).pop() || '';
@@ -334,16 +328,16 @@ async function decide(msg, sender) {
       return {ok:true};
     }
     if (msg.choice !== 'aria') return {ok:false, error:'请选择下载方式'};
-    const status = await callBridge('/api/status');
-    if (status.httpStatus !== 200 || status.data?.app !== 'AriaPlus' || !status.data.version) {
-      return {ok:false, error:'请确认 AriaPlus 已配对，且桌面端为 1.1 或更新版本。'};
+    const status = await nativeRequest('status');
+    if (!status.ok || status.app !== 'AriaPlus' || !status.version) {
+      return {ok:false, error:status.error || '请启动 AriaPlus 1.3 或更新版本。'};
     }
     const failed = [];
     let error = '';
     for (const item of items) {
       try {
         const payload = await buildAuthPayload(item.url, item.referer, {
-          filename: (items.length === 1 ? msg.filename?.trim() : '') || item.filename || undefined
+          filename: (items.length === 1 ? msg.filename?.trim() : '') || item.filename || ''
         });
         if (browser) {
           const [current] = await chrome.downloads.search({id:downloadId});
@@ -352,9 +346,9 @@ async function decide(msg, sender) {
             return {ok:false, expired:true, error:'原任务状态已改变，请检查浏览器下载列表。'};
           }
         }
-        const reply = await callBridge('/api/add', 'POST', payload);
-        if (reply.httpStatus !== 200 || !reply.data?.ok || !reply.data.gid) {
-          throw new Error(reply.data?.error || '未收到任务编号，请先检查桌面端。');
+        const reply = await nativeRequest('add', payload, item.size);
+        if (!reply.ok || !reply.gid) {
+          throw new Error(reply.error || '未收到任务编号，请先检查桌面端。');
         }
       } catch (e) {
         failed.push(item);
@@ -442,22 +436,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
 
+    if (msg.type === 'confirmDownload') {
+      sendResponse(await decide(msg, sender));
+      return;
+    }
+    if (sender.url !== chrome.runtime.getURL('popup.html')) {
+      sendResponse({ok:false, error:'请从扩展弹窗操作'});
+      return;
+    }
     if (msg.type === 'popupInit') {
-      sendResponse({
-        settings,
-        bridgeUrl: settings.bridgeUrl,
-        token: settings.token,
-        items: sniffStore[String(msg.tabId)] || []
-      });
+      sendResponse({settings, items: sniffStore[String(msg.tabId)] || []});
       return;
     }
 
     if (msg.type === 'saveSettings') {
-      const update = msg.settings || {};
-      const bridgeUrl = localAddress(update.bridgeUrl);
-      settings = { ...settings, ...update, bridgeUrl };
+      settings = preferences({...settings, ...msg.settings});
       await saveSettings();
-      sendResponse({ ok: true, settings });
+      sendResponse({ok:true, settings});
       return;
     }
 
@@ -477,19 +472,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return;
     }
 
-    if (msg.type === 'confirmDownload') {
-      sendResponse(await decide(msg, sender));
-      return;
-    }
-
     if (msg.type === 'getAriaStatus') {
-      try {
-        const r = await callBridge('/api/status', 'GET');
-        const pingOk = r.data?.app === 'AriaPlus' || r.httpStatus === 401;
-        sendResponse({ httpStatus: r.httpStatus, pingOk, data: r.data });
-      } catch (e) {
-        sendResponse({ httpStatus: 0, pingOk: false, data: null, error: String(e) });
-      }
+      sendResponse(await nativeRequest('status'));
       return;
     }
 

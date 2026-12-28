@@ -34,12 +34,6 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "no-store")
             if code != 204:
                 self.send_header("Content-Length", str(len(body)))
-            origin = self.headers.get("Origin", "")
-            if origin.startswith("chrome-extension://"):
-                self.send_header("Access-Control-Allow-Origin", origin)
-                self.send_header("Access-Control-Allow-Headers", "Content-Type, X-AriaPlus-Token")
-                self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-                self.send_header("Access-Control-Allow-Private-Network", "true")
             self.end_headers()
             if body:
                 self.wfile.write(body)
@@ -48,7 +42,11 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
 
     def _authorized(self):
         token = self.headers.get("X-AriaPlus-Token", "")
-        if token and secrets.compare_digest(token.encode(), self.server.bridge_token.encode()):
+        if (
+            not self.headers.get("Origin")
+            and token
+            and secrets.compare_digest(token.encode(), self.server.bridge_token.encode())
+        ):
             return True
         self._send(401, {"ok": False, "error": "invalid_token"})
         return False
@@ -78,8 +76,8 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
             if not isinstance(data, dict):
                 raise ValueError()
             urls = clean_urls(data.get("urls") or [data.get("url")], web_only=True)
-            spec = {"urls": urls}
-            for key in ("filename", "dir", "referer", "user_agent", "cookie", "proxy", "split"):
+            spec = {"urls": urls, "size": data.get("size", 0)}
+            for key in ("filename", "referer", "user_agent", "cookie"):
                 value = str(data.get(key) or "").strip()
                 if any(c in value for c in "\r\n\0"):
                     raise ValueError()
@@ -102,10 +100,7 @@ class BridgeHandler(http.server.BaseHTTPRequestHandler):
         self._send(200, {"ok": True, "count": len(urls), "gid": gid})
 
 
-def start_bridge(preferred_port, token, status_cb, submit):
-    try:
-        server = BridgeHTTPServer(int(preferred_port), token, status_cb, submit)
-    except OSError:
-        server = BridgeHTTPServer(0, token, status_cb, submit)
+def start_bridge(status_cb, submit):
+    server = BridgeHTTPServer(0, secrets.token_hex(32), status_cb, submit)
     threading.Thread(target=server.serve_forever, args=(0.1,), daemon=True).start()
     return server

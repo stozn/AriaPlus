@@ -30,6 +30,7 @@ COLORS = {
     "waiting": "#64748b",
 }
 PATHS = {
+    "chevron": "M6 9l6 6 6-6",
     "plus": "M12 5v14M5 12h14",
     "all": "M4 5h16v14H4z M4 10h16 M10 10v9",
     "active": "M12 3v12m-5-5 5 5 5-5 M4 15v4q0 2 2 2h12q2 0 2-2v-4",
@@ -270,6 +271,12 @@ QHeaderView {background:#f7f9fc; border:0;}
 QHeaderView::section {background:#f7f9fc; color:#62738d; font-size:12px; font-weight:600; padding:10px; border:0; border-bottom:1px solid #eaf0f6;}
 QLineEdit,QPlainTextEdit,QSpinBox {border:1px solid #d8e1ee; border-radius:8px; padding:8px 10px; background:#fff; selection-background-color:#305fea;}
 QPlainTextEdit:read-only {background:#f6f8fc; color:#64758c;}
+QComboBox {border:1px solid #d8e1ee; background:white; border-radius:8px; padding:6px 10px; min-height:22px;}
+QComboBox::drop-down {subcontrol-origin:padding; subcontrol-position:top right; width:30px; border:none;}
+QComboBox:focus {border-color:#6386ef;}
+QComboBox:disabled {background:#f5f7fb; color:#62748e;}
+QComboBox QLineEdit {border:0; padding:0; background:transparent;}
+QComboBox QAbstractItemView {padding:4px; background:white; border:1px solid #dce3ef; selection-background-color:#305fea;}
 QSpinBox {padding:7px 10px; min-height:18px;}
 QLineEdit#search {border-radius:10px; padding:7px 9px;}
 QLineEdit:focus,QPlainTextEdit:focus,QLineEdit#search:focus,QSpinBox:focus {border-color:#6386ef; background:#fbfcff;}

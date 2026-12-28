@@ -7,13 +7,14 @@ const event = {addListener(){}};
 const sender = {url:'chrome-extension://test/confirm.html', tab:{windowId:57}};
 const success = {ok:true, gid:'test-gid'};
 
-async function setup({reply=success, version='1.2.0', offline=false, complete=false, broken=false,
+async function setup({reply=success, version='1.3.0', offline=false, complete=false, broken=false,
                       size=4500000, pauseError=false, manual=false}={}) {
   const calls = [], cache = {}, messages = {};
+  let stored;
   let state = 'in_progress', paused = false;
   const chrome = {
     storage: {
-      local:{get:async()=>({settings:{token:'example'}}),remove:async()=>{}},
+      local:{get:async()=>({settings:{token:'example',bridgeUrl:'old'}}),set:async val=>{stored=val.settings;},remove:async()=>{}},
       session:{
         get:async key=>({[key]:cache[key]}), set:async data=>Object.assign(cache,data),
         remove:async key=>{delete cache[key];}
@@ -36,21 +37,28 @@ async function setup({reply=success, version='1.2.0', offline=false, complete=fa
     cookies:{getAll:async()=>{calls.push('unexpected cookie access');return [];}},
     notifications:{create(){}},action:{setBadgeText(){},setBadgeBackgroundColor(){}}
   };
-  const fetch = async (url,opts)=>{
+  chrome.runtime.sendNativeMessage=async(host,msg)=>{
+    assert.equal(host,'com.stozn.ariaplus');
     if (offline) throw new Error('offline');
-    if (url.endsWith('/api/status')) {
+    if (msg.action==='status') {
       if (complete) state='complete';
-      return {status:200,json:async()=>({version,app:'AriaPlus',ok:true})};
+      return {version,app:'AriaPlus',ok:true};
     }
-    const body = JSON.parse(opts.body);
+    assert.equal(msg.action,'add');
+    if(!manual) assert.equal(msg.size,size);
+    const body=msg.task;
     calls.push('post');
     assert.equal(body.cookie,'');
-    return {status:200,json:async()=>typeof reply==='function'?reply(body):reply};
+    return typeof reply==='function'?reply(body):reply;
   };
-  const ctx=vm.createContext({chrome,fetch,URL,console,setTimeout(){},clearTimeout(){}});
+  const ctx=vm.createContext({chrome,URL,console,setTimeout(){},clearTimeout(){}});
   vm.runInContext(script,ctx);
   if(!manual) await ctx.handleCreatedDownload({id:42,state,url:'https://example.org/file.zip',filename:'file.zip',totalBytes:size});
-  const send=msg=>new Promise(resolve=>messages.receive(msg,sender,resolve));
+  const send=(msg,from)=>new Promise(resolve=>messages.receive(msg,from ||
+    (msg.type==='confirmDownload'?sender:{url:chrome.runtime.getURL('popup.html')}), resolve));
+  const init=await send({type:'popupInit'});
+  assert.ok(!('token' in init.settings || 'bridgeUrl' in stored));
+  assert.equal((await send({type:'getAriaStatus'},{url:'https://example.org'})).ok,false);
   return {calls,cache,messages,send,choose:choice=>send({type:'confirmDownload',choice})};
 }
 

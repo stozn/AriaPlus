@@ -8,7 +8,6 @@ import http.client
 import json
 import os
 import secrets
-import shutil
 import socket
 import subprocess
 import sys
@@ -31,31 +30,12 @@ def find_free_port():
         return s.getsockname()[1]
 
 
-def get_aria2_path(settings=None):
-    settings = settings or {}
-    custom = (settings.get("aria2_path") or "").strip()
-    if custom and os.path.isfile(custom):
-        return custom
-    if getattr(sys, "frozen", False):
-        # PyInstaller onedir: executable sits next to engine/aria2c.exe or in _internal/engine
-        base = os.path.dirname(sys.executable)
-        for cand in (
-            os.path.join(base, "engine", "aria2c.exe"),
-            os.path.join(getattr(sys, "_MEIPASS", base), "engine", "aria2c.exe"),
-        ):
-            if os.path.isfile(cand):
-                return cand
-    here = os.path.dirname(os.path.abspath(__file__))
-    for cand in (
-        os.path.join(here, "engine", "aria2c.exe"),
-        os.path.join(os.path.dirname(here), "engine", "aria2c.exe"),
-    ):
-        if os.path.isfile(cand):
-            return cand
-    found = shutil.which("aria2c")
-    if found:
-        return found
-    raise FileNotFoundError("找不到 aria2c.exe，请将 aria2 内核放入 engine 目录或在设置中指定路径。")
+def get_aria2_path():
+    root = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
+    binary = root / "engine" / "aria2c.exe"
+    if not binary.is_file():
+        raise FileNotFoundError("缺少内置下载引擎，请重新解压完整的 AriaPlus 便携包。")
+    return str(binary)
 
 
 class AriaEngine:
@@ -97,7 +77,7 @@ class AriaEngine:
             self.last_checkpoint = time.monotonic()
 
     def start(self):
-        exe = get_aria2_path(self.settings)
+        exe = get_aria2_path()
         self._publish_session()
         env = os.environ.copy()
         # Avoid inheriting IDE/sandbox proxy env vars silently for downloads
@@ -411,6 +391,9 @@ class AriaEngine:
 
         path = (files[0].get("path") if files else "") or meta.get("path")
         opts = connection_options(self.settings, prev_opt.get("split") or meta.get("split"))
+        for key in ("max-connection-per-server", "min-split-size"):
+            if prev_opt.get(key):
+                opts[key] = prev_opt[key]
         opts.update(
             {
                 "dir": st.get("dir") or self.settings["default_dir"],

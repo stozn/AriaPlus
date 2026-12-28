@@ -28,8 +28,6 @@ function sendMsg(msg) {
 }
 
 function applySettingsToInputs() {
-  $('bridgeUrl').value = settings.bridgeUrl || 'http://127.0.0.1:19527';
-  $('token').value = settings.token || '';
   $('interceptEnabled').checked = !!settings.interceptEnabled;
   $('sendCookies').checked = !!settings.sendCookies;
   $('sniffEnabled').checked = !!settings.sniffEnabled;
@@ -91,24 +89,15 @@ function selectedItems() {
 async function refreshStatus() {
   const r = await sendMsg({ type: 'getAriaStatus' });
   const el = $('connStatus');
-  if (r.pingOk && r.httpStatus === 200 && r.data && r.data.ok) {
-    const s = (r.data.summary || {});
-    el.textContent = `已连接 · 下载中 ${s.active || 0}`;
+  if (r?.ok && r.app === 'AriaPlus') {
+    el.textContent = '已连接 · 下载中 ' + (r.summary?.active || 0);
     el.className = 'conn ok';
-    if (!r.data.version) {
-      el.textContent = '请更新桌面端至 1.1';
-      el.className = 'conn warn';
-    }
-    renderTasks(r.data);
-  } else if (r.pingOk) {
-    el.textContent = '令牌未匹配';
-    el.className = 'conn warn';
-    $('taskList').innerHTML = '<div class="item">AriaPlus 正在运行，但扩展里的令牌不对。请点击右上角 粘贴配置 JSON 并保存。</div>';
+    renderTasks(r);
   } else {
-    el.textContent = 'AriaPlus 未连接';
-    el.className = 'conn err';
-    $('taskSummary').textContent = '请确认 AriaPlus 已启动';
-    $('taskList').innerHTML = '';
+    el.textContent = '桌面端未连接';
+    el.className = 'conn warn';
+    $('taskSummary').textContent = '等待连接';
+    $('taskList').textContent = r?.error || '请打开 AriaPlus 桌面端。';
   }
 }
 
@@ -195,25 +184,9 @@ document.addEventListener('DOMContentLoaded', async () => {
     refreshStatus();
   });
 
-  $('btnPasteJson').addEventListener('click', async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      const j = JSON.parse(text);
-      if (j.bridge_url || j.bridgeUrl) $('bridgeUrl').value = j.bridge_url || j.bridgeUrl;
-      if (j.token !== undefined) $('token').value = j.token;
-      $('settingsMsg').textContent = '已填入配置，请点击「保存设置」';
-      $('settingsMsg').className = 'msg ok';
-    } catch (e) {
-      $('settingsMsg').textContent = '剪贴板内容不是有效的配置 JSON。请先在 AriaPlus 设置里点击「一键复制扩展连接配置」。';
-      $('settingsMsg').className = 'msg';
-    }
-  });
-
   $('btnSaveSettings').addEventListener('click', async () => {
     const ns = {
       ...settings,
-      bridgeUrl: $('bridgeUrl').value.trim(),
-      token: $('token').value.trim(),
       interceptEnabled: $('interceptEnabled').checked,
       sniffEnabled: $('sniffEnabled').checked,
       sendCookies: $('sendCookies').checked,

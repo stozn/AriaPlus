@@ -10,6 +10,7 @@ import sys
 import zipfile
 from pathlib import Path
 
+from src.native import ORIGIN, extension_origin
 from src.options import VERSION
 
 ROOT = Path(__file__).resolve().parent
@@ -22,6 +23,8 @@ def check_version():
         raise ValueError("Expected a numeric major.minor.patch version")
     if manifest["version"] != VERSION:
         raise ValueError("Set matching versions in src/options.py and extension/manifest.json")
+    if extension_origin(manifest["key"]) != ORIGIN or "nativeMessaging" not in manifest["permissions"]:
+        raise ValueError("Native host and extension identity or permission mismatch")
     return VERSION
 
 
@@ -83,6 +86,24 @@ def package_files(package):
     (dist / "SHA256SUMS.txt").write_text("\n".join(hashes) + "\n", encoding="ascii", newline="\n")
 
 
+def verify_native_host(exe):
+    """Check the actual GUI executable inherits binary stdio, without any registry changes."""
+    import struct
+
+    payload = b'{"action":"status"}'
+    request = struct.pack("=I", len(payload)) + payload
+    result = subprocess.run(
+        [str(exe), ORIGIN, "--parent-window=0"], input=request, capture_output=True, check=True, timeout=12
+    )
+    frame = result.stdout
+    if (
+        len(frame) < 4
+        or struct.unpack("=I", frame[:4])[0] != len(frame) - 4
+        or json.loads(frame[4:]).get("ok") is not False
+    ):
+        raise RuntimeError("Native host stdio smoke test failed")
+
+
 def build():
     check_version()
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -129,11 +150,12 @@ def build():
             str(work),
             "--log-level",
             "WARN",
-            str(ROOT / "src/app.py"),
+            str(ROOT / "src/launcher.py"),
         ],
         check=True,
     )
     package = stage / name
+    verify_native_host(package / "AriaPlus.exe")
     subprocess.run([str(package / "AriaPlus.exe"), "--smoke-test"], check=True, timeout=40)
     for rel in (
         "manifest.json",
@@ -160,7 +182,14 @@ def build():
                 dest = package / "licenses" / "aria2" / filename
                 dest.parent.mkdir(exist_ok=True, parents=True)
                 dest.write_bytes(engine.read(f))
-    for rel in ("README.md", "LICENSE", "THIRD_PARTY.md", "docs/preview.png", "docs/confirm.png"):
+    for rel in (
+        "README.md",
+        "LICENSE",
+        "THIRD_PARTY.md",
+        "docs/preview.png",
+        "docs/confirm.png",
+        "docs/connections.png",
+    ):
         dest = package / rel
         dest.parent.mkdir(exist_ok=True, parents=True)
         shutil.copy2(ROOT / rel, dest)

@@ -2,7 +2,6 @@
 
 import os
 import re
-import secrets
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -10,7 +9,7 @@ DEFAULT_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 )
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 
 
 def defaults():
@@ -24,9 +23,8 @@ def defaults():
         proxy="",
         user_agent=DEFAULT_UA,
         close_to_tray=True,
-        aria2_path="",
-        bridge_port=19527,
-        bridge_token=secrets.token_hex(16),
+        auto_connections=True,
+        browser_enabled=True,
     )
 
 
@@ -39,28 +37,53 @@ def bounded(value, default, minimum, maximum):
 
 def normalize(settings):
     cfg = defaults()
+    # Preserve explicitly tuned connection values when migrating older profiles.
+    if "auto_connections" not in settings:
+        cfg["auto_connections"] = all(
+            settings.get(k, cfg[k]) == cfg[k] for k in ("split", "max_conn_per_server", "min_split_mb")
+        )
     cfg.update(settings)
+    for key in ("aria2_path", "bridge_port", "bridge_token"):
+        cfg.pop(key, None)
     for key, low, high, fallback in (
         ("split", 1, 64, 16),
         ("max_conn_per_server", 1, 16, 16),
         ("max_active", 1, 50, 5),
         ("global_speed_limit_kb", 0, 10**8, 0),
         ("min_split_mb", 1, 1024, 4),
-        ("bridge_port", 1024, 65535, 19527),
     ):
         cfg[key] = bounded(cfg[key], fallback, low, high)
     cfg["default_dir"] = cfg["default_dir"] or str(Path.home() / "Downloads")
-    cfg["bridge_token"] = (cfg["bridge_token"] or "").strip() or secrets.token_hex(16)
+    cfg["auto_connections"] = cfg["auto_connections"] is True
+    cfg["browser_enabled"] = cfg["browser_enabled"] is True
     return cfg
 
 
-def connection_options(settings, split=None):
-    pieces = bounded(split or settings.get("split"), 16, 1, 64)
-    per_host = bounded(settings.get("max_conn_per_server"), 16, 1, 16)
+def auto_profile(size=0):
+    """Connection ceilings and minimum range (MiB), without an extra HEAD request."""
+    size = bounded(size, 0, 0, 2**63 - 1)
+    if not size:
+        return 8, 8, 4
+    if size < 8 << 20:
+        return 1, 1, 4
+    if size < 32 << 20:
+        return 4, 4, 2
+    if size < 256 << 20:
+        return 8, 8, 4
+    return 16, 16, (8 if size < 1024 << 20 else 16)
+
+
+def connection_options(settings, split=None, size=0):
+    if settings.get("auto_connections") and not split:
+        pieces, per_host, minimum = auto_profile(size)
+    else:
+        minimum = bounded(settings.get("min_split_mb"), 4, 1, 1024)
+        pieces = bounded(split or settings.get("split"), 16, 1, 64)
+        per_host = bounded(settings.get("max_conn_per_server"), 16, 1, 16)
     return {
         "split": str(pieces),
         "max-connection-per-server": str(min(per_host, pieces)),
-        "min-split-size": f"{bounded(settings.get('min_split_mb'), 4, 1, 1024)}M",
+        "min-split-size": f"{minimum}M",
     }
 
 
@@ -107,7 +130,12 @@ def origin(url):
 
 
 def task_options(settings, spec):
-    opts = connection_options(settings, spec.get("split"))
+    profile = (
+        settings
+        if "auto_connections" not in spec
+        else dict(settings, auto_connections=spec["auto_connections"])
+    )
+    opts = connection_options(profile, spec.get("split"), spec.get("size"))
     opts.update(
         {
             "dir": os.path.abspath(spec.get("dir") or settings["default_dir"]),
