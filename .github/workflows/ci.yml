@@ -77,6 +77,8 @@ jobs:
         run: python -m pip install -r requirements-dev.txt
       - name: Fetch verified aria2
         run: python scripts/fetch_engine.py
+      - name: Fetch pinned Inno Setup compiler
+        run: python scripts/fetch_inno.py
       - name: Test desktop, local bridge and restart
         env:
           PYTHONPATH: src
@@ -84,14 +86,17 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Test segmented downloads, resume and URL replacement
         run: python -u src/self_test.py
-      - name: Build, launch and verify Windows and extension ZIPs
+      - name: Build Setup, portable and extension packages
         run: python -u build.py
+      - name: Verify installation, upgrade and uninstall
+        run: python -u scripts/test_installer.py
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: AriaPlus-${{ needs.verify.outputs.version }}-${{ github.run_id }}
           path: |
-            dist/AriaPlus-*-win64.zip
-            dist/AriaPlus-*-extension.zip
+            dist/AriaPlus-*-Setup.exe
+            dist/AriaPlus-*-Portable.zip
+            dist/AriaPlus-*-Extension.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
@@ -137,13 +142,15 @@ jobs:
           cat > "$RUNNER_TEMP/notes.md" <<EOF
           ### 下载与使用
 
-          - **Windows x64**　解压 AriaPlus-$VERSION-win64.zip 后运行 AriaPlus.exe，保留同目录的运行库。
-          - **Chromium 扩展**　解压 AriaPlus-$VERSION-extension.zip，在浏览器扩展管理页加载解压后的文件夹。
-          - **文件校验**　SHA256SUMS.txt 包含两个 ZIP 的 SHA-256。
+          - **Windows x64 安装版（推荐）**　运行 AriaPlus-$VERSION-Setup.exe。安装到当前用户，首次启动可从便携版导入设置和任务。
+          - **Windows x64 便携版**　解压 AriaPlus-$VERSION-Portable.zip 后运行 AriaPlus.exe。升级前请从托盘退出，保留 data 目录。
+          - **Chrome 扩展**　两个桌面包都包含 extension 目录，也可以单独下载 AriaPlus-$VERSION-Extension.zip，解压后在扩展管理页加载。
+          - **文件校验**　SHA256SUMS.txt 包含以上三个文件的 SHA-256。
 
           [使用说明](https://github.com/$GH_REPO/blob/$tag/README.md) · [第三方组件](https://github.com/$GH_REPO/blob/$tag/THIRD_PARTY.md) · [构建记录](https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID)
           EOF
           gh release create "$tag" --target "$GITHUB_SHA" --title "AriaPlus $tag" \
             --notes-file "$RUNNER_TEMP/notes.md" --generate-notes \
-            "dist/AriaPlus-$VERSION-win64.zip" "dist/AriaPlus-$VERSION-extension.zip" dist/SHA256SUMS.txt
+            "dist/AriaPlus-$VERSION-Setup.exe" "dist/AriaPlus-$VERSION-Portable.zip" \
+            "dist/AriaPlus-$VERSION-Extension.zip" dist/SHA256SUMS.txt
           echo "[AriaPlus $tag](https://github.com/$GH_REPO/releases/tag/$tag)" >> "$GITHUB_STEP_SUMMARY"

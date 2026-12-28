@@ -15,7 +15,7 @@ def main():
         if arg == "--register-browser":
             native.register(native.data_path())
         else:
-            native.unregister(native.data_path())
+            native.unregister(native.data_path(host=True) if native.installed() else native.data_path())
         return 0
     from app import main as desktop
 

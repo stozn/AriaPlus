@@ -1,8 +1,115 @@
 """Update state shared by settings dialogs. Never block the download worker."""
 
-from PySide6.QtCore import QObject, Qt, QThreadPool, Signal, Slot
+import time
 
+from PySide6.QtCore import QObject, Qt, QThreadPool, QTimer, Signal, Slot
+
+import app_update
 import engine_update
+import native
+from options import VERSION
+
+
+class AppUpdates(QObject):
+    changed = Signal()
+    finished = Signal(object, str)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.installed = native.installed()
+        self.directory = parent.service.path
+        self.available = self.ready = None
+        self.busy = False
+        self.message = (
+            "确认后下载，安装前会保存任务并退出，更新完成后自动重启。"
+            if self.installed
+            else "下载新版便携包后，退出程序并解压到原目录，保留 data 文件夹。"
+        )
+        self.finished.connect(self._finish, Qt.QueuedConnection)
+        if self.installed and parent.online:
+            QTimer.singleShot(30000, self, lambda: app_update.clean_old_installers(self.directory))
+            self.timer = QTimer(self)
+            self.timer.timeout.connect(self.automatic)
+            self.timer.start(60 * 60 * 1000)
+            QTimer.singleShot(12000, self, self.automatic)
+
+    @Slot()
+    def automatic(self):
+        if self.parent()._quitting or self.available or not self.parent().settings["check_app_updates"]:
+            return
+        try:
+            if 0 <= time.time() - (self.directory / "last-check").stat().st_mtime < 86400:
+                return
+        except OSError:
+            pass
+        self.run()
+
+    @property
+    def caption(self):
+        if self.ready:
+            return "退出并安装" if self.installed else "打开文件夹"
+        if self.busy:
+            return "正在下载…" if self.available else "正在检查…"
+        return f"下载 {self.available.version}" if self.available else "检查软件更新"
+
+    @Slot()
+    def defer(self):
+        if self.busy:
+            return
+        self.ready = self.available = None
+        self.message = "已保留当前版本，可随时重新检查。"
+        self.changed.emit()
+
+    @Slot()
+    def run(self):
+        if self.busy or self.ready:
+            return
+        self.busy = True
+        package = self.available
+        self.message = "正在下载并校验更新包…" if package else "正在查询 AriaPlus 最新稳定版…"
+        self.changed.emit()
+
+        def work():
+            try:
+                if package:
+                    result = app_update.prepare(self.directory, package)
+                else:
+                    result = app_update.check_latest(self.installed)
+            except engine_update.UpdateError as exc:
+                self.finished.emit(None, str(exc))
+            except Exception:
+                self.finished.emit(None, "更新失败，请检查网络和数据目录权限。")
+            else:
+                self.finished.emit(result, "")
+
+        QThreadPool.globalInstance().start(work)
+
+    @Slot(object, str)
+    def _finish(self, result, error):
+        self.busy = False
+        if self.installed and not self.available:
+            try:
+                (self.directory / "last-check").touch()
+            except OSError:
+                pass
+        if error:
+            self.message = error
+            self.available = None
+        elif self.available:
+            self.ready = result
+            self.message = (
+                f"AriaPlus {self.available.version} 已校验。安装时会暂停下载，完成后自动重启程序。"
+                if self.installed
+                else "便携包已校验。退出程序后，解压覆盖程序文件并保留 data 目录。"
+            )
+        elif result:
+            self.available = result
+            self.message = (
+                f"发现新版 AriaPlus {result.version}（{result.size / 1048576:.1f} MB），确认后下载。"
+            )
+        else:
+            self.message = f"当前已是最新稳定版（AriaPlus {VERSION}）。"
+        self.changed.emit()
 
 
 class EngineUpdates(QObject):

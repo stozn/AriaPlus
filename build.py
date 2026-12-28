@@ -1,4 +1,4 @@
-"""Build a portable desktop folder and ZIP. Never package local data or signing keys."""
+"""Build Windows Setup, portable and extension packages from a clean payload."""
 
 import hashlib
 import json
@@ -14,7 +14,8 @@ from src.native import ORIGIN, extension_origin
 from src.options import VERSION
 
 ROOT = Path(__file__).resolve().parent
-RUNTIME_DIR = "_runtime-" + VERSION.rsplit(".", 1)[0]
+# In-place Setup upgrades must not accumulate a new Qt runtime on every minor release.
+RUNTIME_DIR = "_runtime"
 
 
 def check_version():
@@ -28,12 +29,27 @@ def check_version():
     return VERSION
 
 
+def build_installer(dist):
+    compiler = ROOT / ".build/inno/ISCC.exe"
+    if not compiler.is_file():
+        raise RuntimeError("Run python scripts/fetch_inno.py first")
+    (ROOT / ".build/installed.flag").write_text(VERSION, encoding="ascii")
+    subprocess.run(
+        [str(compiler), "/Qp", f"/DVersion={VERSION}", str(ROOT / "scripts/AriaPlus.iss")],
+        check=True,
+    )
+    setup = dist / f"AriaPlus-{VERSION}-Setup.exe"
+    if setup.stat().st_size < 1024 * 1024:
+        raise RuntimeError("Installer is incomplete")
+    return setup
+
+
 def package_files(package):
     """Use a fresh build tree and package only explicit release files."""
     dist = ROOT / "dist"
     dist.mkdir(exist_ok=True)
-    archive = dist / f"AriaPlus-{VERSION}-win64.zip"
-    extension = dist / f"AriaPlus-{VERSION}-extension.zip"
+    archive = dist / f"AriaPlus-{VERSION}-Portable.zip"
+    extension = dist / f"AriaPlus-{VERSION}-Extension.zip"
     with zipfile.ZipFile(extension, "w", zipfile.ZIP_DEFLATED) as z:
         folder = package / "extension"
         for src in sorted(folder.rglob("*")):
@@ -77,12 +93,14 @@ def package_files(package):
                 file = Path(name.lower())
                 if (
                     file.suffix in {".key", ".pem", ".pfx", ".session", ".pending", ".env"}
-                    or file.name in {"config.json", "meta.json", ".env"}
+                    or file.name in {"config.json", "meta.json", ".env", "installed.flag"}
                     or "data" in file.parts[:2]
                 ):
                     raise RuntimeError(f"Unexpected private file: {name}")
         hashes.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}")
         print("Verified", path, path.stat().st_size, "bytes")
+    setup = build_installer(dist)
+    hashes.append(f"{hashlib.sha256(setup.read_bytes()).hexdigest()}  {setup.name}")
     (dist / "SHA256SUMS.txt").write_text("\n".join(hashes) + "\n", encoding="ascii", newline="\n")
 
 
@@ -190,6 +208,7 @@ def build():
         "docs/confirm.png",
         "docs/connections.png",
         "docs/engine.png",
+        "docs/migration.png",
     ):
         dest = package / rel
         dest.parent.mkdir(exist_ok=True, parents=True)

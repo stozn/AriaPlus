@@ -35,8 +35,16 @@ def get_aria2_path():
     root = Path(sys._MEIPASS) if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
     binary = root / "engine" / "aria2c.exe"
     if not binary.is_file():
-        raise FileNotFoundError("缺少内置下载引擎，请重新解压完整的 AriaPlus 便携包。")
+        raise FileNotFoundError("缺少内置下载引擎，请重新安装 AriaPlus 或解压完整的便携包。")
     return str(binary)
+
+
+def clean_session(data):
+    return b"".join(
+        line
+        for line in data.splitlines(keepends=True)
+        if not line.lstrip().lower().startswith((b"header=cookie:", b"header=authorization:"))
+    )
 
 
 class AriaEngine:
@@ -63,11 +71,7 @@ class AriaEngine:
             self.session_file.touch()
             return
         data = source.read_bytes()
-        clean = b"".join(
-            line
-            for line in data.splitlines(keepends=True)
-            if not line.lstrip().lower().startswith((b"header=cookie:", b"header=authorization:"))
-        )
+        clean = clean_session(data)
         if data != clean or source == self.pending:
             staging = self.session_file.with_suffix(".tmp")
             staging.write_bytes(clean)

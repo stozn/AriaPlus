@@ -30,7 +30,7 @@ class UpdateError(Exception):
 
 def version_key(value):
     if not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,5}(?:\.[0-9]{1,5}){2}", value):
-        raise UpdateError("无法识别 aria2 版本。")
+        raise UpdateError("无法识别版本号。")
     return tuple(map(int, value.split(".")))
 
 
@@ -62,10 +62,10 @@ class ReleaseRedirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def fetch(url, limit):
-    request = urllib.request.Request(url, headers={"User-Agent": "AriaPlus-EngineUpdater"})
+def fetch(url, limit, *, timeout=90):
+    request = urllib.request.Request(url, headers={"User-Agent": "AriaPlus-Updater"})
     opener = urllib.request.build_opener(ReleaseRedirects())
-    deadline = time.monotonic() + 90
+    deadline = time.monotonic() + timeout
     try:
         with opener.open(request, timeout=15) as response:
             data = bytearray()

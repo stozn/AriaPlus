@@ -40,7 +40,7 @@ def register(directory):
 
     exe = Path(sys.executable).resolve()
     if not getattr(sys, "frozen", False):
-        raise OSError("请使用便携版启用浏览器连接")
+        raise OSError("请使用 Windows 发布版启用浏览器连接")
     target = directory / (HOST + ".json")
     content = json.dumps(manifest(exe), ensure_ascii=False, indent=2).encode()
     if not target.exists() or target.read_bytes() != content:
@@ -174,7 +174,41 @@ def run_host(origin, directory):
         return 1
 
 
+def installed():
+    return bool(getattr(sys, "frozen", False) and Path(sys.executable).with_name("installed.flag").is_file())
+
+
+def installed_profile():
+    return Path(os.environ["LOCALAPPDATA"]) / "AriaPlus" / "profile"
+
+
+def previous_profile():
+    """Only suggest the last registered local copy or the old read-only fallback."""
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, REGISTRY) as key:
+            target = Path(winreg.QueryValueEx(key, "")[0])
+        if (
+            target.is_absolute()
+            and not target.drive.startswith("\\")
+            and target.name == HOST + ".json"
+            and target.parent != installed_profile()
+            and (target.parent / "config.json").is_file()
+        ):
+            return target.parent
+    except (OSError, TypeError, ValueError):
+        pass
+    fallback = installed_profile().parent
+    return fallback if (fallback / "config.json").is_file() else None
+
+
 def data_path(*, host=False):
+    if installed():
+        path = installed_profile()
+        if not host:
+            path.mkdir(parents=True, exist_ok=True)
+        return path
     base = (
         Path(sys.executable).parent
         if getattr(sys, "frozen", False)

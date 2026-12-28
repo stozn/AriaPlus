@@ -156,6 +156,45 @@ class DesktopTests(unittest.TestCase):
             finally:
                 win.worker.shutdown()
 
+    def test_software_update_requires_download_and_install_consent(self):
+        from app_update import Package
+
+        with tempfile.TemporaryDirectory() as directory, patch("native.installed", return_value=True):
+            win = MainWindow(directory, defaults(), online=False)
+            state = win.app_updates
+            item = Package("5.0.0", True, 2048000, "0" * 64)
+            try:
+                dlg = SettingsDialog(win, win.settings)
+                with (
+                    patch("app_update.check_latest", return_value=item) as check,
+                    patch("app_update.prepare", return_value=Path(directory) / item.name) as download,
+                    patch.object(win, "quit_app") as quit_app,
+                ):
+                    win.settings["check_app_updates"] = False
+                    state.automatic()
+                    check.assert_not_called()
+                    win.settings["check_app_updates"] = True
+                    state.automatic()
+                    wait_for(lambda: not state.busy)
+                    self.assertIn(item.version, dlg.check_app.text())
+                    download.assert_not_called()
+                    dlg.skip_app.click()
+                    state.automatic()
+                    check.assert_called_once()
+                    self.assertIsNone(state.available)
+                    dlg.check_app.click()
+                    wait_for(lambda: not state.busy)
+                    dlg.check_app.click()
+                    wait_for(lambda: not state.busy)
+                    download.assert_called_once()
+                    quit_app.assert_not_called()
+                    self.assertEqual(dlg.check_app.text(), "退出并安装")
+                    dlg.check_app.click()
+                    quit_app.assert_called_once()
+                    self.assertEqual(win.install_on_exit, item)
+            finally:
+                win.worker.shutdown()
+
     def test_engine_update_needs_a_second_click(self):
         from engine_update import Release, UpdateError
 

@@ -33,12 +33,14 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+import app_update
+import native
 from bridge import start_bridge
 from dialogs import AddTaskDialog, DetailDialog, ReplaceUrlDialog, SettingsDialog
 from native import SESSION, data_path, register, unregister
 from options import VERSION, clean_urls, normalize
 from service import Downloads, load_json, readable_size, save_json
-from update_panel import EngineUpdates
+from update_panel import AppUpdates, EngineUpdates
 from widgets import STATUS_TEXT, STYLE, TaskDelegate, TaskItem, TransferGraph, empty_art, icon, source_text
 
 FILTERS = {
@@ -92,12 +94,15 @@ class MainWindow(QMainWindow):
         self.items, self.rows = {}, {}
         self.pending_select = None
         self.online = online
+        self.install_on_exit = None
+        self.app_updates = AppUpdates(self)
         self.setWindowTitle("AriaPlus")
         self.setWindowIcon(icon("brand"))
         self.setMinimumSize(900, 560)
         self.resize(1170, 730)
         self.setAcceptDrops(True)
         self._build()
+        self.app_updates.changed.connect(self._update_badge)
         self._tray()
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -130,7 +135,7 @@ class MainWindow(QMainWindow):
                 )
                 if packaged:
                     register(directory)
-                self.browser_status = "已启用自动连接" if packaged else "请使用 Windows 便携版自动连接"
+                self.browser_status = "已启用自动连接" if packaged else "请使用 Windows 发布版自动连接"
             else:
                 (directory / SESSION).unlink(missing_ok=True)
                 if packaged:
@@ -704,6 +709,10 @@ class MainWindow(QMainWindow):
         elif not QDesktopServices.openUrl(QUrl.fromLocalFile(m.get("dir") or self.settings["default_dir"])):
             self.notice("无法打开下载目录", True)
 
+    def _update_badge(self):
+        package = self.app_updates.available
+        self.settings_button.setText(f"  设置    ·    新版 {package.version}" if package else "  设置")
+
     def open_settings(self):
         if self.busy:
             return
@@ -812,6 +821,7 @@ class MainWindow(QMainWindow):
         self.worker.shutdown(wait=False)
         self._shutdown_done = True
         if future.exception():
+            self.install_on_exit = None
             QMessageBox.warning(self, "退出时保存失败", str(future.exception()))
         QApplication.instance().quit()
 
@@ -916,10 +926,18 @@ def run_desktop(app, directory, *, check_only=False):
         save_json(directory / "config.json", settings)
         window = MainWindow(directory, settings)
         server = ActivationServer(directory, window)
-        window.show()
+        if check_only or "--tray" not in sys.argv or not window.tray.isVisible():
+            window.show()
         if not check_only:
             window.configure_browser(packaged=bool(getattr(sys, "frozen", False)))
-            return app.exec()
+            result = app.exec()
+            if window.install_on_exit and window._shutdown_done:
+                try:
+                    app_update.launch(directory, window.install_on_exit)
+                except (OSError, app_update.UpdateError) as exc:
+                    QMessageBox.warning(None, "无法安装更新", f"{exc}\n请重新启动 AriaPlus 后再试。")
+                    return 1
+            return result
 
         # No user files or external downloads. Exercise the real startup and shutdown paths.
         ok = False
@@ -969,6 +987,18 @@ def main():
         with tempfile.TemporaryDirectory(prefix="ariaplus_smoke_") as folder:
             return run_desktop(app, Path(folder), check_only=True)
     try:
+        if native.installed():
+            import ctypes
+
+            from migration import first_launch
+
+            # Held by Windows until process exit. Setup and uninstall both check this mutex.
+            create_mutex = ctypes.windll.kernel32.CreateMutexW
+            create_mutex.restype = ctypes.c_void_p
+            if not create_mutex(None, False, "AriaPlus.Installed.Desktop"):
+                raise ctypes.WinError()
+            if not first_launch():
+                return 0
         return run_desktop(app, data_path())
     except Exception as exc:
         QMessageBox.critical(None, "无法启动 AriaPlus", str(exc))

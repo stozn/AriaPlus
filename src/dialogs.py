@@ -3,8 +3,8 @@
 import os
 from html import escape
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QIntValidator, QPainter
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QIntValidator, QPainter
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -26,7 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from options import DEFAULT_UA
+from options import DEFAULT_UA, VERSION
 from service import readable_size as format_size
 from widgets import STATUS_TEXT, icon
 
@@ -449,6 +449,28 @@ class SettingsDialog(QDialog):
         main_form.addRow("关闭行为", self.close_tray_cb)
         main_form.addRow(hint("再次启动 AriaPlus 可恢复窗口。要完全退出，请右键点击托盘图标并选择「退出」。"))
 
+        self.software = parent.app_updates
+        edition = "安装版" if self.software.installed else "便携版"
+        self.check_app = QPushButton()
+        self.check_app.setAutoDefault(False)
+        self.check_app.clicked.connect(self.update_app)
+        self.skip_app = QPushButton("暂不更新")
+        self.skip_app.setAutoDefault(False)
+        self.skip_app.clicked.connect(self.software.defer)
+        advanced.addRow("软件版本", control_row(QLabel(f"{edition}  {VERSION}"), self.skip_app, self.check_app))
+        self.app_info = hint("")
+        self.app_info.setTextFormat(Qt.PlainText)
+        advanced.addRow(self.app_info)
+        self.auto_update = QCheckBox("每天自动检查软件更新，下载前询问我", self)
+        self.auto_update.setChecked(settings.get("check_app_updates", True))
+        if self.software.installed:
+            advanced.addRow("", self.auto_update)
+        else:
+            self.auto_update.hide()
+        self.software.changed.connect(self.refresh_app)
+        self.refresh_app()
+        if self.software.available:
+            tabs.setCurrentIndex(3)
         self.updates = parent.engine_updates
         self.version_label = QLabel()
         self.check_engine = QPushButton()
@@ -472,14 +494,35 @@ class SettingsDialog(QDialog):
         gl.addRow("当前状态", QLabel(parent.browser_status))
         gl.addRow(
             hint(
-                "在 Chrome 的扩展程序页面加载便携包里的 extension 文件夹。保持 AriaPlus 运行即可自动连接，下载前会弹窗确认。"
+                "在 Chrome 的扩展程序页面加载程序目录里的 extension 文件夹。保持 AriaPlus 运行即可自动连接，下载前会弹窗确认。"
             )
         )
-        note = QLabel("移动便携版后，重新启动一次即可更新连接。取消勾选并保存可移除本机注册。")
+        note = QLabel("多个副本共用一个连接，最后启用的副本生效。取消勾选并保存可移除当前副本的注册。")
         note.setWordWrap(True)
         note.setObjectName("muted")
         gl.addRow(note)
         lay.addWidget(actions(self, "保存"))
+
+    def refresh_app(self):
+        state = self.software
+        self.check_app.setText(state.caption)
+        self.check_app.setEnabled(not state.busy)
+        self.skip_app.setVisible(bool(state.available and not state.busy))
+        self.app_info.setText(state.message)
+
+    def update_app(self):
+        state = self.software
+        if not state.ready:
+            state.run()
+        elif not state.installed:
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(state.ready.parent))):
+                self.app_info.setText(str(state.ready))
+        elif self.updates.busy:
+            self.app_info.setText("请等待引擎更新结束，再安装软件。")
+        else:
+            self.reject()
+            self.parent().install_on_exit = state.available
+            self.parent().quit_app()
 
     def refresh_update(self):
         state = self.updates
@@ -509,6 +552,7 @@ class SettingsDialog(QDialog):
                 "close_to_tray": self.close_tray_cb.isChecked(),
                 "auto_connections": self.auto_cb.isChecked(),
                 "browser_enabled": self.browser_cb.isChecked(),
+                "check_app_updates": self.auto_update.isChecked(),
             }
         )
         return s

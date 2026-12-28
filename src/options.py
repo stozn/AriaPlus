@@ -9,7 +9,7 @@ DEFAULT_UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 )
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 
 
 def defaults():
@@ -25,6 +25,7 @@ def defaults():
         close_to_tray=True,
         auto_connections=True,
         browser_enabled=True,
+        check_app_updates=True,
     )
 
 
@@ -56,6 +57,7 @@ def normalize(settings):
     cfg["default_dir"] = cfg["default_dir"] or str(Path.home() / "Downloads")
     cfg["auto_connections"] = cfg["auto_connections"] is True
     cfg["browser_enabled"] = cfg["browser_enabled"] is True
+    cfg["check_app_updates"] = cfg["check_app_updates"] is True
     return cfg
 
 
