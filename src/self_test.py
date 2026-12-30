@@ -76,7 +76,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(full))
             self.send_header("Accept-Ranges", "bytes")
             if rng:
-                self.send_header("Content-Range", f"bytes {s}-{e}/{len(DATA)}")
+                size = len(DATA) + 1 if path == "/wrong-size" else len(DATA)
+                self.send_header("Content-Range", f"bytes {s}-{e}/{size}")
             self.end_headers()
             if head:
                 return
@@ -89,7 +90,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             throttle = path.startswith("/slow") or path.startswith("/mirror") or path.startswith("/fail")
             while sent < limit:
                 n = min(32768, limit - sent)
-                self.wfile.write(DATA[pos : pos + n])
+                self.wfile.write(b"Z" * n if path == "/wrong-content" else DATA[pos : pos + n])
                 self.wfile.flush()
                 pos += n
                 sent += n
@@ -163,6 +164,19 @@ def main():
         print("[TEST 1] paused at:", stp)
         assert stp["status"] == "paused" and int(stp["completedLength"]) > 0
 
+        original = Path(dl) / "t1.bin"
+        control = Path(dl) / "t1.bin.aria2"
+        before = (hashlib.sha256(original.read_bytes()).digest(), control.read_bytes())
+        for endpoint, expected in (("wrong-size", "大小"), ("wrong-content", "内容")):
+            try:
+                eng.replace_urls(g1, [f"{base}/{endpoint}"], resume=True)
+            except ValueError as exc:
+                assert expected in str(exc), exc
+            else:
+                raise AssertionError(f"Accepted mismatched {endpoint}")
+            assert eng.tell_status(g1, ["status", "completedLength"]) == stp
+            assert before == (hashlib.sha256(original.read_bytes()).digest(), control.read_bytes())
+        print("[OK] Refused wrong size and same-size wrong content, preserved payload and checkpoint")
         new_g1, method = eng.replace_urls(g1, [f"{base}/mirror_1.bin"], resume=True)
         print(
             f"[TEST 1] paused -> replace_urls -> method={method}, new_gid={new_g1}, engine alive={eng.is_running()}"
@@ -186,9 +200,21 @@ def main():
                 "min-split-size": "1M",
             },
         )
-        time.sleep(1.8)
+        # changeUri needs a complete piece to probe without pausing the active job.
+        deadline = time.monotonic() + 12
+        while not eng.tell_status(g2, ["bitfield"]).get("bitfield", "").strip("0"):
+            assert time.monotonic() < deadline, "No complete piece for active check"
+            time.sleep(0.08)
         st_pre2 = eng.tell_status(g2, ["status", "completedLength"])
         print("[TEST 2] active before changeUri:", st_pre2)
+        try:
+            eng.replace_urls(g2, [f"{base}/wrong-content"], keep_old=True)
+        except ValueError as exc:
+            assert "内容" in str(exc), exc
+        else:
+            raise AssertionError("Unexpected changeUri with a different file")
+        assert all("wrong-content" not in u["uri"] for u in eng.get_files(g2)[0]["uris"])
+        print("[OK] Refused a wrong mirror before changing the active transfer")
         new_g2, method2 = eng.replace_urls(g2, [f"{base}/mirror_2.bin"], resume=True)
         assert new_g2 == g2 and method2 == "changeUri", f"Expected changeUri path, got {method2}"
         st2 = wait_status(eng, new_g2, ("complete", "error"))

@@ -16,7 +16,8 @@ from contextlib import suppress
 from pathlib import Path
 
 import engine_update
-from options import clean_urls, connection_options, origin
+import resume_check
+from options import clean_urls, connection_options, guess_name, origin
 
 
 class RpcError(Exception):
@@ -368,6 +369,17 @@ class AriaEngine:
         live = {st["gid"]: st for group in (stopped, waiting, active) for st in group}
         return live, stat
 
+    def _pause_for_replace(self, gid):
+        self.pause(gid)
+        deadline = time.monotonic() + 4
+        while True:
+            st = self.tell_status(gid)
+            if st["status"] == "paused":
+                return st
+            if st["status"] not in ("active", "waiting") or time.monotonic() >= deadline:
+                raise RpcError("任务状态发生变化，请刷新后再试")
+            time.sleep(0.08)
+
     def replace_urls(
         self,
         gid,
@@ -392,8 +404,10 @@ class AriaEngine:
             st = dict(status="notlive", dir=meta.get("dir"), files=[{"path": meta.get("path")}])
         status = st["status"]
         files = st.get("files") or []
-        if status == "complete" or len(files) > 1 or st.get("bittorrent"):
+        if status == "complete" or len(files) > 1 or st.get("bittorrent") or meta.get("single_file") is False:
             raise ValueError("只有未完成的单文件直链任务可以换链")
+        if not resume and (keep_old or len(new_urls) != 1):
+            raise ValueError("另存为新文件时请只填一个新链接，不能追加镜像。")
         if any(u.lower().startswith("magnet:") for u in new_urls + (meta.get("urls") or [])):
             raise ValueError("磁力任务不支持换链")
         old_urls = list(dict.fromkeys(u["uri"] for f in files for u in f.get("uris", []))) or meta.get(
@@ -408,18 +422,6 @@ class AriaEngine:
         header_override = any((referer, user_agent, cookie, extra_headers, proxy)) or (
             different_origin and has_headers
         )
-        if status in ("active", "waiting") and files and resume and not header_override:
-            if keep_old and all(u in old_urls for u in new_urls):
-                return gid, "changeUri"
-            try:
-                _, added = self.rpc(
-                    "aria2.changeUri", [gid, int(files[0]["index"]), [] if keep_old else old_urls, new_urls]
-                )
-                if added:
-                    return gid, "changeUri"
-            except RpcError:
-                pass
-
         path = (files[0].get("path") if files else "") or meta.get("path")
         opts = connection_options(self.settings, prev_opt.get("split") or meta.get("split"))
         for key in ("max-connection-per-server", "min-split-size"):
@@ -450,17 +452,48 @@ class AriaEngine:
             headers.append("Cookie: " + cookie.strip())
         if headers or extra_headers:
             opts["header"] = headers + list(extra_headers or [])
-        if status == "active":
-            self.pause(gid)
-            deadline = time.monotonic() + 4
-            while self.tell_status(gid, ["status"])["status"] != "paused":
-                if time.monotonic() > deadline:
-                    raise RpcError("内核仍在写入，请稍后再试")
-                time.sleep(0.08)
+        if resume:
+            # The RPC bitmap covers only complete pieces. Pause briefly to flush
+            # partial blocks if there is no complete piece to sample yet.
+            paused_here = status == "waiting" or (
+                status == "active" and not st.get("bitfield", "").strip("0")
+            )
+            if paused_here:
+                st = self._pause_for_replace(gid)
+                status = st["status"]
+                path = next((f["path"] for f in st.get("files", []) if f.get("path")), path)
+            try:
+                total, samples = resume_check.local_samples(path, st, meta)
+                validation = dict(opts)
+                if not validation.get("all-proxy") and self.settings.get("proxy"):
+                    validation["all-proxy"] = self.settings["proxy"]
+                resume_check.verify(new_urls, total, samples, validation)
+            except Exception:
+                if paused_here:
+                    with suppress(RpcError):
+                        self.unpause(gid)
+                raise
+            if status == "active":
+                if self.tell_status(gid, ["status"])["status"] != "active":
+                    raise RpcError("校验期间任务状态发生变化，请刷新后再试。")
+                if files and not header_override:
+                    if keep_old and all(u in old_urls for u in new_urls):
+                        return gid, "changeUri"
+                    try:
+                        _, added = self.rpc(
+                            "aria2.changeUri",
+                            [gid, int(files[0]["index"]), [] if keep_old else old_urls, new_urls],
+                        )
+                        if added:
+                            return gid, "changeUri"
+                    except RpcError:
+                        pass
+        if status in ("active", "waiting"):
+            self._pause_for_replace(gid)
 
         # Restart in a separate file. Preserve the old payload and its control file.
-        if not resume and path:
-            original = Path(path)
+        if not resume:
+            original = Path(path or guess_name(new_urls[0]) or "download")
             opts["out"] = f"{original.stem}.restart-{secrets.token_hex(3)}{original.suffix}"
         if status != "notlive":
             self.remove_from_queue(gid)

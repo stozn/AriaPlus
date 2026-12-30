@@ -331,11 +331,24 @@ class ReplaceUrlDialog(QDialog):
         self.proxy_edit.setPlaceholderText("留空保持原代理/全局代理；如 http://127.0.0.1:7890")
         form.addRow("新代理", self.proxy_edit)
         more_options(self, lay, adv_box)
-        self.resume_cb = QCheckBox("从上次进度继续下载")
+        self.resume_cb = QCheckBox("校验新链接后从断点继续下载")
         self.resume_cb.setChecked(True)
         lay.addWidget(self.resume_cb)
-        tip = QLabel("请确保新旧链接的文件内容一致。取消勾选将另存为新文件，保留原断点。")
+        tip = QLabel()
         tip.setObjectName("muted")
+        tip.setWordWrap(True)
+
+        def explain(checked):
+            self.radio_append.setEnabled(checked)
+            if not checked:
+                self.radio_replace.setChecked(True)
+            tip.setText(
+                "续传前核对文件大小并抽查已下载的内容。若不一致或无法校验，将保留原任务。"
+                if checked else "仅使用一个新链接从头下载，另存为新文件。原文件和断点将保留。"
+            )
+
+        self.resume_cb.toggled.connect(explain)
+        explain(True)
         lay.addWidget(tip)
         lay.addWidget(actions(self, "确认并下载"))
 

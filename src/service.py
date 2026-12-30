@@ -7,7 +7,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from engine import AriaEngine, RpcError
-from options import clean_urls, guess_name, task_options
+from options import bounded, clean_urls, guess_name, task_options
 
 
 def load_json(path):
@@ -121,7 +121,7 @@ class Downloads:
             user_agent=opts["user-agent"],
             referer=opts.get("referer", ""),
             proxy=spec.get("proxy") or "",
-            total_cache=0,
+            total_cache=bounded(spec.get("size"), 0, 0, 2**63 - 1),
             completed_cache=0,
         )
         self.dirty = True
@@ -154,7 +154,13 @@ class Downloads:
             if params.get(key):
                 updated[key] = params[key]
         if not params.get("resume", True):
-            updated.update(completed_cache=0, total_cache=0, path="", name=guess_name(urls[0]) or new_gid)
+            updated.update(
+                completed_cache=0,
+                total_cache=0,
+                path="",
+                name=guess_name(urls[0]) or new_gid,
+                verified_path=False,
+            )
         history = m.get("replace_history", []) + [dict(ts=time.time(), urls=urls, method=method)]
         updated["replace_history"] = history[-20:]
         self.meta.pop(gid)
@@ -228,7 +234,7 @@ class Downloads:
             patch = dict(
                 status_cache=st["status"],
                 completed_cache=int(st.get("completedLength", 0)),
-                total_cache=int(st.get("totalLength", 0)),
+                total_cache=int(st.get("totalLength", 0)) or m.get("total_cache", 0),
                 dir=st.get("dir") or m.get("dir", ""),
             )
             if path:

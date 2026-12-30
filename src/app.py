@@ -552,7 +552,7 @@ class MainWindow(QMainWindow):
             return
         self.busy = True
         self._selection()
-        self.notice("正在处理任务…")
+        self.notice("正在校验换链请求…" if action == "replace" else "正在处理任务…")
 
         def done(future):
             self.busy = False
@@ -563,7 +563,15 @@ class MainWindow(QMainWindow):
                     self.pending_select = result[-1]
                     self.switch("all")
                     self.search.clear()
-                if errors:
+                if errors and action == "replace":
+                    title = "未更换链接" if not result else f"已更换 {len(result)} 个，失败 {len(errors)} 个"
+                    warning = QMessageBox(QMessageBox.Warning, title, "", QMessageBox.Ok, self)
+                    warning.setTextFormat(Qt.PlainText)
+                    warning.setText("\n\n".join(errors[:3]))
+                    if len(errors) > 3:
+                        warning.setDetailedText("\n\n".join(errors))
+                    warning.exec()
+                elif errors:
                     self.notice(f"成功 {len(result)} 个，失败 {len(errors)} 个 · {errors[0]}", True)
                 else:
                     self.notice(
